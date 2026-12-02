@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace acme\webguard\Support;
+
+/**
+ * Определение поисковых роботов по User-Agent.
+ *
+ * Перенос AdvancedWebGuardUtils::isSearchBot() плюс выделенный метод
+ * detectBot(), который возвращает имя совпавшего бота — он нужен
+ * BotdetectGuard и Logger'у (в Joomla это было реализовано дважды:
+ * цикл в Geoblock и отдельный цикл в Botdetect).
+ *
+ * @package acme\webguard\Support
+ */
+final class BotMatcher
+{
+    /**
+     * Является ли User-Agent известным поисковым роботом.
+     *
+     * @param array<string, string[]> $knownBots Результат Csv::knownBots()
+     */
+    public static function isSearchBot(string $userAgent, array $knownBots): bool
+    {
+        return self::detectBot($userAgent, $knownBots) !== null;
+    }
+
+    /**
+     * Возвращает имя первого совпавшего бота или null.
+     *
+     * Совпадение — регистронезависимое вхождение имени бота в User-Agent.
+     * Порядок перебора — порядок объявления в настройке (важно: 'googlebot'
+     * не должен перехватываться раньше 'google-inspectiontool' — так как
+     * ключи уникальны, конфликта нет).
+     *
+     * @param array<string, string[]> $knownBots
+     */
+    public static function detectBot(string $userAgent, array $knownBots): ?string
+    {
+        if ($userAgent === '' || $knownBots === []) {
+            return null;
+        }
+
+        foreach (array_keys($knownBots) as $botName) {
+            if (stripos($userAgent, (string) $botName) !== false) {
+                return (string) $botName;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Разрешённые домены для конкретного бота.
+     *
+     * @param array<string, string[]> $knownBots
+     * @return string[]
+     */
+    public static function domainsOf(string $botName, array $knownBots): array
+    {
+        return $knownBots[$botName] ?? [];
+    }
+}

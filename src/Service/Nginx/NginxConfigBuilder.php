@@ -1,0 +1,687 @@
+<?php
+
+declare(strict_types=1);
+
+namespace acme\webguard\Service\Nginx;
+
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\BlockHtml;
+use acme\webguard\Support\Csv;
+use acme\webguard\Support\Tracking;
+use acme\webguard\Support\UrlMatcher;
+use yii\base\Component;
+
+/**
+ * Генератор конфигов nginx для WebGuard.
+ *
+ * Порт AdvancedWebGuardNginxSync, разделённый на две части:
+ *   - этот класс — ЧИСТЫЕ функции «настройки → строки конфига» (тестируемо);
+ *   - NginxSync — запись файлов, nginx -t и reload (I/O).
+ *
+ * Генерируются три артефакта:
+ *   1. maps-конфиг — map/geo/log_format, подключается на уровне http{};
+ *   2. location-конфиг — set/if/rewrite, вставляется в дополнительные
+ *      директивы Plesk (уровень location{});
+ *   3. статический HTML-файл страницы блокировки, который отдаётся rewrite'ом.
+ *
+ * @package acme\webguard\Service\Nginx
+ */
+class NginxConfigBuilder extends Component
+{
+    /** @var string[] Поддерживаемые HTTP-статусы блокировки */
+    public const STATUSES = [403, 404, 503];
+
+    /** @var string Переменная nginx с кодом страны (настраивается: geoip2, geoip_country…) */
+    public string $geoipVar = '$geoip2_data_country_code';
+
+    public function __construct(
+        private readonly Settings $settings,
+        array $config = [],
+    ) {
+        parent::__construct($config);
+    }
+
+    /**
+     * Собирает конфиг для уровня http{} (map, geo, log_format).
+     */
+    public function mapsConfig(): string
+    {
+        $opts  = $this->options();
+        $lines = $this->header('maps', $opts);
+
+        $lines = array_merge($lines, $this->geoMap($opts));
+        $lines[] = '';
+
+        if ($opts['wlIpEnabled'] && $opts['wlIpList'] !== []) {
+            $lines = array_merge($lines, $this->ipGeoMap('$webguard_ip_whitelist', $opts['wlIpList'], 'IP Whitelist (geo)'));
+            $lines[] = '';
+        }
+
+        if ($opts['blIpEnabled'] && $opts['blIpList'] !== []) {
+            $lines = array_merge($lines, $this->ipGeoMap('$webguard_ip_blacklist', $opts['blIpList'], 'IP Blacklist (geo)'));
+            $lines[] = '';
+        }
+
+        if ($opts['botsEnabled']) {
+            $lines = array_merge($lines, $this->botMap());
+            $lines[] = '';
+        }
+
+        if ($opts['wlRefEnabled'] && $opts['wlRefDomains'] !== []) {
+            $lines = array_merge($lines, $this->referrerWhitelistMap($opts['wlRefDomains']));
+            $lines[] = '';
+        }
+
+        if ($opts['blUrlEnabled'] && $opts['blUrlList'] !== []) {
+            $lines = array_merge($lines, $this->urlMap('$webguard_url_blacklist', $opts['blUrlList'], 'URL Blacklist map'));
+            $lines[] = '';
+        }
+
+        if ($opts['wlUrlEnabled'] && $opts['wlUrlList'] !== []) {
+            $lines = array_merge($lines, $this->urlMap('$webguard_url_whitelist', $opts['wlUrlList'], 'URL Whitelist map'));
+            $lines[] = '';
+        }
+
+        if ($opts['logBlocks'] && $opts['skipStatic']) {
+            $lines = array_merge($lines, $this->staticMap($opts['staticExt']));
+            $lines[] = '';
+        }
+
+        if ($opts['logBlocks']) {
+            $lines = array_merge($lines, $this->blockLogFormat());
+            $lines[] = '';
+        }
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Собирает конфиг для уровня location{} (безопасен для Plesk).
+     */
+    public function locationConfig(): string
+    {
+        $opts  = $this->options();
+        $lines = $this->header('location', $opts);
+
+        $lines = array_merge($lines, $this->selfExclusion($opts));
+        $lines[] = '';
+
+        $lines = array_merge($lines, $this->bypassLogic($opts));
+        $lines[] = '';
+
+        if ($opts['logBlocks']) {
+            $lines = array_merge($lines, $this->blockLogLogic($opts['skipStatic']));
+            $lines[] = '';
+        }
+
+        $lines = array_merge($lines, $this->selfExclusionReset());
+        $lines[] = '';
+
+        $lines = array_merge($lines, $this->locationBlock($opts));
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Собирает статический HTML страницы блокировки.
+     *
+     * Если капча включена и настроена, виджет подставляется в шаблон,
+     * причём URL берётся из window.location.href: на момент генерации файла
+     * конкретный запрошенный URL неизвестен.
+     */
+    public function blockHtml(string $captchaWidget = ''): string
+    {
+        $opts    = $this->options();
+        $template = $opts['message'];
+
+        if ($opts['captchaEnabled'] && $captchaWidget !== '') {
+            $template = BlockHtml::withCaptcha($template, $captchaWidget);
+        } else {
+            $template = BlockHtml::withoutCaptcha($template);
+        }
+
+        return BlockHtml::build($template, $opts['status']);
+    }
+
+    /**
+     * Сниппет include-директив для ручной вставки в nginx/Plesk.
+     */
+    public function manualSnippet(): string
+    {
+        $opts = $this->options();
+
+        $mapsDir = dirname($opts['mapsPath']);
+        $confDir = dirname($opts['confPath']);
+
+        return '# === Безопасные include (glob-маски; не роняют nginx при отсутствии файлов) ===' . "\n"
+            . '# 1. Вставить на уровне http{} (обычно /etc/nginx/nginx.conf или /etc/nginx/conf.d/*.conf):' . "\n"
+            . 'include ' . $mapsDir . '/webguard-maps.*.conf;' . "\n"
+            . '# 2. Вставить в дополнительные директивы nginx / Plesk (уровень location{}):' . "\n"
+            . 'include ' . $confDir . '/webguard-blocked.*.conf;' . "\n"
+            . "\n"
+            . '# --- Настройка прав (выполнить один раз на сервере) ---' . "\n"
+            . '# chown root:root ' . $opts['mapsPath'] . "\n"
+            . '# chmod 644 ' . $opts['mapsPath'] . "\n"
+            . '# chown root:root ' . $opts['confPath'] . "\n"
+            . '# chmod 644 ' . $opts['confPath'] . "\n"
+            . '# --- Дать веб-серверу право записи (для автообновления) ---' . "\n"
+            . '# chown root:www-data ' . $opts['mapsPath'] . "\n"
+            . '# chmod 664 ' . $opts['mapsPath'] . "\n"
+            . '# chown root:www-data ' . $opts['confPath'] . "\n"
+            . '# chmod 664 ' . $opts['confPath'];
+    }
+
+    // -----------------------------------------------------------------
+    //  Сбор параметров
+    // -----------------------------------------------------------------
+
+    /**
+     * Нормализованный набор параметров генерации.
+     *
+     * @return array<string, mixed>
+     */
+    public function options(): array
+    {
+        $status = $this->settings->int('block_http_status', 403);
+        if (!in_array($status, self::STATUSES, true)) {
+            $status = 403;
+        }
+
+        $confPath = $this->settings->string('geoblock_sync_conf_path', '/etc/nginx/conf.d/webguard-blocked.auto.conf');
+        $mapsPath = $this->settings->string('geoblock_sync_maps_path', '/etc/nginx/conf.d/webguard-maps.auto.conf');
+        [$blockHtmlPath, $blockHtmlUri] = $this->resolveBlockHtmlPath($confPath);
+
+        return [
+            'mode' => $this->settings->string('geoblock_mode', 'blacklist'),
+            'countries' => Csv::parse($this->settings->string('geoblock_countries', '')),
+            'missingAction' => $this->settings->string('geoblock_missing_action', 'allow'),
+            'bypassEnabled' => $this->settings->bool('geoblock_sync_bypass', true),
+            'botsEnabled' => $this->settings->bool('geoblock_sync_bots', true),
+            'blockPage' => $this->settings->bool('geoblock_sync_block_page', true),
+            'logBlocks' => $this->settings->bool('geoblock_sync_log_blocks', true),
+            'skipStatic' => $this->settings->bool('geoblock_sync_log_skip_static', true),
+            'staticExt' => Csv::staticExtensions($this->settings->string('logger_static_ext', '')),
+            'logPath' => $this->settings->string('geoblock_sync_log_path', '/var/log/nginx/webguard-block.log'),
+            'status' => $status,
+            'message' => $this->settings->string('block_page_template', '<p>Доступ ограничен.</p>'),
+            'captchaEnabled' => $this->settings->bool('captcha_enabled'),
+            'confPath' => $confPath,
+            'mapsPath' => $mapsPath,
+            'blockHtmlPath' => $blockHtmlPath,
+            'blockHtmlUri' => $blockHtmlUri,
+            'testCmd' => $this->settings->string('geoblock_sync_test_cmd', 'nginx -t'),
+            'reloadCmd' => $this->settings->string('geoblock_sync_reload_cmd', 'nginx -s reload'),
+            'wlIpEnabled' => $this->settings->bool('wl_ip_enabled'),
+            'wlIpList' => Csv::multiline($this->settings->string('wl_ip_list', '')),
+            'blIpEnabled' => $this->settings->bool('bl_ip_enabled'),
+            'blIpList' => Csv::multiline($this->settings->string('bl_ip_list', '')),
+            'wlRefEnabled' => $this->settings->bool('wl_ref_enabled'),
+            'wlRefDomains' => Csv::multiline($this->settings->string('wl_ref_domains', '')),
+            'blUrlEnabled' => $this->settings->bool('bl_url_enabled'),
+            'blUrlList' => Csv::multiline($this->settings->string('bl_url_list', '')),
+            'wlUrlEnabled' => $this->settings->bool('wl_url_enabled'),
+            'wlUrlList' => Csv::multiline($this->settings->string('wl_url_list', '')),
+        ];
+    }
+
+    /**
+     * Вычисляет путь и URI статической страницы блокировки.
+     *
+     * Если conf-файлы лежат внутри document root — HTML кладётся рядом с ними.
+     * Иначе (типовой случай /etc/nginx/conf.d) файл уходит в webroot под
+     * /webguard/ и отдаётся nginx'ом как статика.
+     *
+     * @return array{0: string, 1: string} [абсолютный путь, URI]
+     */
+    protected function resolveBlockHtmlPath(string $confPath): array
+    {
+        $confDir  = dirname($confPath);
+        $webroot  = rtrim($this->settings->string('webroot', '') ?: (string) \Yii::getAlias('@webroot', false), '/\\');
+
+        if ($webroot !== '' && $this->isInside($confDir, $webroot)) {
+            $relative = '/' . ltrim(str_replace('\\', '/', substr($confDir, strlen($webroot))), '/');
+
+            return [$confDir . '/webguard-blocked.html', ($relative === '/' ? '' : $relative) . '/webguard-blocked.html'];
+        }
+
+        $dir = ($webroot !== '' ? $webroot : $confDir) . '/webguard';
+
+        return [$dir . '/webguard-blocked.html', '/webguard/webguard-blocked.html'];
+    }
+
+    /**
+     * Проверяет, что путь $path находится внутри $parent (без учёта регистра на Windows).
+     */
+    protected function isInside(string $path, string $parent): bool
+    {
+        $path   = str_replace('\\', '/', $path);
+        $parent = str_replace('\\', '/', $parent);
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            return stripos($path, $parent) === 0;
+        }
+
+        return str_starts_with($path, $parent);
+    }
+
+    /**
+     * Шапка конфига с диагностическими комментариями.
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function header(string $kind, array $opts): array
+    {
+        $lines   = [];
+        $lines[] = '# Auto-generated by Advanced WebGuard (' . $kind . ') - ' . date('Y-m-d H:i:s');
+        $lines[] = '# Не редактируйте вручную: файл перезаписывается при синхронизации.';
+        $lines[] = '# GeoIP mode: ' . $opts['mode'];
+        $lines[] = '# IP whitelist: ' . $this->describe($opts['wlIpEnabled'], $opts['wlIpList']);
+        $lines[] = '# IP blacklist: ' . $this->describe($opts['blIpEnabled'], $opts['blIpList']);
+        $lines[] = '# Referrer whitelist: ' . $this->describe($opts['wlRefEnabled'], $opts['wlRefDomains']);
+        $lines[] = '# URL blacklist: ' . $this->describe($opts['blUrlEnabled'], $opts['blUrlList']);
+        $lines[] = '# URL whitelist: ' . $this->describe($opts['wlUrlEnabled'], $opts['wlUrlList']);
+        $lines[] = '# Bot bypass: ' . ($opts['botsEnabled'] ? 'enabled (search bots allowed)' : 'disabled');
+        $lines[] = '# Block page: ' . ($opts['blockPage'] ? 'enabled' : 'disabled');
+        $lines[] = '# Block log: ' . ($opts['logBlocks'] ? 'enabled' : 'disabled');
+        $lines[] = $kind === 'maps'
+            ? '# NOTE: This file must be included at http{} level'
+            : '# NOTE: This file is safe for location context (Plesk additional directives).';
+        $lines[] = '';
+
+        return $lines;
+    }
+
+    /**
+     * @param string[] $list
+     */
+    protected function describe(bool $enabled, array $list): string
+    {
+        return $enabled && $list !== []
+            ? 'enabled (' . count($list) . ' entries)'
+            : 'disabled';
+    }
+
+    // -----------------------------------------------------------------
+    //  Строители map/geo-блоков
+    // -----------------------------------------------------------------
+
+    /**
+     * Geo-блок для списка IP/CIDR (директива geo работает с $remote_addr).
+     *
+     * @param string[] $ipList
+     * @return string[]
+     */
+    protected function ipGeoMap(string $varName, array $ipList, string $title): array
+    {
+        $lines   = [];
+        $lines[] = '# === ' . $title . ' ===';
+        $lines[] = 'geo ' . $varName . ' {';
+        $lines[] = '    default 0;';
+
+        foreach ($ipList as $entry) {
+            $entry = trim((string) $entry);
+            if ($entry !== '') {
+                $lines[] = '    ' . $entry . ' 1;';
+            }
+        }
+
+        $lines[] = '}';
+
+        return $lines;
+    }
+
+    /**
+     * GeoIP map: страна → признак блокировки.
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function geoMap(array $opts): array
+    {
+        $lines   = [];
+        $lines[] = '# === GeoIP map ===';
+        $lines[] = 'map ' . $this->geoipVar . ' $webguard_geo_block {';
+
+        if ($opts['mode'] === 'blacklist') {
+            $lines[] = '    default 0;';
+            if ($opts['missingAction'] === 'deny') {
+                $lines[] = '    "" 1;  # missing GEOIP header → block';
+            }
+
+            foreach ($opts['countries'] as $cc) {
+                $cc = strtoupper(trim((string) $cc));
+                if ($cc !== '') {
+                    $lines[] = '    ' . $cc . ' 1;';
+                }
+            }
+        } else {
+            $lines[] = '    default 1;';
+            $lines[] = '    "" ' . ($opts['missingAction'] === 'deny' ? '1' : '0') . ';  # missing GEOIP header';
+
+            foreach ($opts['countries'] as $cc) {
+                $cc = strtoupper(trim((string) $cc));
+                if ($cc !== '') {
+                    $lines[] = '    ' . $cc . ' 0;';
+                }
+            }
+        }
+
+        $lines[] = '}';
+
+        return $lines;
+    }
+
+    /**
+     * Map известных поисковых роботов по User-Agent.
+     *
+     * @return string[]
+     */
+    protected function botMap(): array
+    {
+        $lines   = [];
+        $lines[] = '# === Bot detection map ===';
+        $lines[] = '# Определяет, является ли User-Agent легитимным поисковым роботом';
+        $lines[] = 'map $http_user_agent $webguard_is_bot {';
+        $lines[] = '    default 0;';
+
+        foreach (array_keys(Csv::knownBots($this->settings->string('botdetect_known_bots', ''))) as $botName) {
+            $lines[] = '    ~*' . preg_quote((string) $botName, '/') . ' 1;';
+        }
+
+        $lines[] = '}';
+
+        return $lines;
+    }
+
+    /**
+     * Referrer Whitelist map с поддержкой wildcard и частичных доменов.
+     *
+     * @param string[] $domains
+     * @return string[]
+     */
+    protected function referrerWhitelistMap(array $domains): array
+    {
+        $lines   = [];
+        $lines[] = '# === Referrer Whitelist map ===';
+        $lines[] = '# Поддержка частичных доменов: "yandex" матчит yandex.ru, yandex.com, sub.yandex.kz';
+        $lines[] = 'map $http_referer $webguard_ref_whitelist {';
+        $lines[] = '    default 0;';
+
+        foreach ($domains as $domain) {
+            $domain = strtolower(trim((string) $domain));
+            if ($domain === '') {
+                continue;
+            }
+
+            // Ведущий '*.' уже покрыт шаблоном ([^/]*\.)?
+            if (str_starts_with($domain, '*.')) {
+                $domain = substr($domain, 2);
+            }
+
+            $escaped = preg_quote($domain, '/');
+
+            $lines[] = str_contains($domain, '.')
+                ? '    ~*//([^/]*\\.)?' . $escaped . ' 1;'
+                : '    ~*//([^/]*\\.)?' . $escaped . '\\. 1;';
+        }
+
+        $lines[] = '}';
+
+        return $lines;
+    }
+
+    /**
+     * Map для URL-масок (чёрный и белый списки).
+     *
+     * Семантика согласована с UrlMatcher::match():
+     *   - без '*' — совпадение по вхождению (regex не заякорен);
+     *   - с '*'   — полное совпадение маски ^...$.
+     *
+     * @param string[] $urlList
+     * @return string[]
+     */
+    protected function urlMap(string $varName, array $urlList, string $label): array
+    {
+        $lines   = [];
+        $lines[] = '# === ' . $label . ' ===';
+        $lines[] = '# Поддержка wildcard *. Семантика согласована с PHP (UrlMatcher::match).';
+        $lines[] = 'map $request_uri ' . $varName . ' {';
+        $lines[] = '    default 0;';
+
+        foreach ($urlList as $entry) {
+            $entry = trim((string) $entry);
+            if ($entry === '') {
+                continue;
+            }
+
+            $escaped = UrlMatcher::maskToNginxRegex($entry);
+            $lines[] = UrlMatcher::hasWildcard($entry)
+                ? '    ~*^' . $escaped . '$ 1;'
+                : '    ~*' . $escaped . ' 1;';
+        }
+
+        $lines[] = '}';
+
+        return $lines;
+    }
+
+    /**
+     * Map «статический файл» — исключение статики из лога блокировок.
+     *
+     * @param string[] $extensions
+     * @return string[]
+     */
+    protected function staticMap(array $extensions): array
+    {
+        $regex = implode('|', $extensions);
+
+        return [
+            '# === Skip static in block-log ===',
+            'map $uri $webguard_is_static {',
+            '    default 0;',
+            '    ~*\\.(?:' . $regex . ')$ 1;',
+            '}',
+        ];
+    }
+
+    /**
+     * Определение log_format для журнала блокировок (уровень http{}).
+     *
+     * @return string[]
+     */
+    protected function blockLogFormat(): array
+    {
+        return [
+            '# === Block log format ===',
+            'log_format webguard_block \'$remote_addr - ' . $this->geoipVar . ' '
+                . '[$time_local] "$host" "$request" $status $body_bytes_sent '
+                . '"$http_referer" "$http_user_agent"\';',
+        ];
+    }
+
+    // -----------------------------------------------------------------
+    //  Строители location-логики
+    // -----------------------------------------------------------------
+
+    /**
+     * Self-exclusion: запросы к самой странице блокировки не блокируются.
+     *
+     * Используется regex (~) вместо точного (=) — защита от цикла
+     * внутренних редиректов (Plesk добавляет префикс при proxy_pass).
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function selfExclusion(array $opts): array
+    {
+        $blockUriRegex = preg_quote((string) $opts['blockHtmlUri'], '/');
+
+        return [
+            '# === Self-exclusion: не блокировать страницу блокировки ===',
+            'set $webguard_is_block_page 0;',
+            'if ($uri ~ "' . $blockUriRegex . '$") {',
+            '    set $webguard_is_block_page 1;',
+            '}',
+        ];
+    }
+
+    /**
+     * Сброс $webguard_block для страницы блокировки.
+     *
+     * ВАЖНО: идёт ПОСЛЕ blockLogLogic, иначе $webguard_log_block не успеет
+     * зафиксироваться и access_log не запишет страницу блокировки.
+     *
+     * @return string[]
+     */
+    protected function selfExclusionReset(): array
+    {
+        return [
+            '# === Self-exclusion reset (after log_block capture) ===',
+            'if ($webguard_is_block_page = 1) {',
+            '    set $webguard_block 0;',
+            '}',
+        ];
+    }
+
+    /**
+     * Логика вычисления $webguard_block.
+     *
+     * Порядок условий соответствует приоритетам PHP-конвейера:
+     * geo → IP-чёрный → IP-белый → URL-чёрный → URL-белый → боты →
+     * referrer → кука/UTM/click-id → токен капчи.
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function bypassLogic(array $opts): array
+    {
+        $lines   = [];
+        $lines[] = '# === Bypass logic ===';
+        $lines[] = 'set $webguard_block 0;';
+        $lines[] = 'if ($webguard_geo_block = 1) {';
+        $lines[] = '    set $webguard_block 1;';
+        $lines[] = '}';
+
+        if ($opts['blIpEnabled']) {
+            $lines[] = '';
+            $lines[] = '# IP Blacklist: форсирует блокировку независимо от GeoIP';
+            $lines = array_merge($lines, $this->setFlag('$webguard_ip_blacklist', '1'));
+        }
+
+        if ($opts['wlIpEnabled']) {
+            $lines[] = '';
+            $lines[] = '# IP Whitelist: сбрасывает блокировку';
+            $lines = array_merge($lines, $this->setFlag('$webguard_ip_whitelist', '0'));
+        }
+
+        if ($opts['blUrlEnabled']) {
+            $lines[] = '';
+            $lines[] = '# URL Blacklist: форсирует блокировку (приоритет выше GeoIP и IP-whitelist)';
+            $lines = array_merge($lines, $this->setFlag('$webguard_url_blacklist', '1'));
+        }
+
+        if ($opts['wlUrlEnabled']) {
+            $lines[] = '';
+            $lines[] = '# URL Whitelist: сбрасывает блокировку для заданных URL/масок';
+            $lines = array_merge($lines, $this->setFlag('$webguard_url_whitelist', '0'));
+        }
+
+        if ($opts['botsEnabled']) {
+            $lines = array_merge($lines, $this->setFlag('$webguard_is_bot', '0'));
+        }
+
+        if ($opts['wlRefEnabled']) {
+            $lines = array_merge($lines, $this->setFlag('$webguard_ref_whitelist', '0'));
+        }
+
+        if ($opts['bypassEnabled']) {
+            $lines = array_merge($lines, $this->setFlag('$cookie__bypass', '0', '"1"'));
+
+            foreach (Tracking::UTM_KEYS as $key) {
+                $lines = array_merge($lines, $this->setFlag('$arg_' . $key, '0'));
+            }
+
+            foreach (Tracking::allClickKeys() as $key) {
+                $lines = array_merge($lines, $this->setFlag('$arg_' . $key, '0'));
+            }
+        }
+
+        if ($opts['captchaEnabled']) {
+            $lines = array_merge($lines, $this->setFlag('$arg_' . Tracking::CAPTCHA_TOKEN, '0'));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Генерирует блок if, сбрасывающий $webguard_block в 0.
+     *
+     * @return string[]
+     */
+    protected function setFlag(string $variable, string $value, ?string $condition = null): array
+    {
+        return [
+            'if (' . $variable . ' = ' . ($condition ?? '1') . ') {',
+            '    set $webguard_block ' . $value . ';',
+            '}',
+        ];
+    }
+
+    /**
+     * Логика переменной $webguard_log_block.
+     *
+     * @return string[]
+     */
+    protected function blockLogLogic(bool $skipStatic): array
+    {
+        $lines   = [];
+        $lines[] = '# === Block logging switch ===';
+        $lines[] = 'set $webguard_log_block 0;';
+        $lines[] = 'if ($webguard_block = 1) {';
+        $lines[] = '    set $webguard_log_block 1;';
+        $lines[] = '}';
+
+        if ($skipStatic) {
+            $lines[] = 'if ($webguard_is_static = 1) {';
+            $lines[] = '    set $webguard_log_block 0;';
+            $lines[] = '}';
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Финальная директива блокировки.
+     *
+     * Используется rewrite ... break вместо return + error_page: в
+     * location-контексте Plesk серверный error_page переопределяет кастомную
+     * страницу, поэтому HTML отдаётся напрямую, минуя proxy_pass.
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function locationBlock(array $opts): array
+    {
+        $lines   = [];
+        $lines[] = '# === Location-level block directive ===';
+        $lines[] = '';
+        $lines[] = 'if ($webguard_block) {';
+
+        if ($opts['blockPage']) {
+            $lines[] = '    rewrite ^ ' . $opts['blockHtmlUri'] . ' break;';
+        } else {
+            $lines[] = '    return ' . $opts['status'] . ';';
+        }
+
+        $lines[] = '}';
+        $lines[] = '';
+
+        if ($opts['logBlocks']) {
+            $lines[] = 'access_log ' . $opts['logPath'] . ' webguard_block if=$webguard_log_block;';
+            $lines[] = '';
+        }
+
+        return $lines;
+    }
+}

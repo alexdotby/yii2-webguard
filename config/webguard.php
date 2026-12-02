@@ -1,0 +1,263 @@
+<?php
+/**
+ * Единый источник правды по параметрам Advanced WebGuard для Yii2.
+ *
+ * Значения перенесены 1:1 из `<config><fields>` манифеста Joomla-плагина
+ * (advanced_webguard.xml) — именно они были действующими дефолтами, так как
+ * Joomla всегда передавала параметр в `$params->get()`, и «запасные» значения
+ * из кода (`get('geoblock_enabled', 1)` при XML default=0) никогда не срабатывали.
+ * Рассинхрон XML ↔ код устранён: дефолт теперь один.
+ *
+ * Подключается в конфиг приложения:
+ *
+ *   'params' => ['webguard' => require __DIR__ . '/webguard.php'],
+ *
+ * Значения можно переопределять в админке (таблица webguard_setting) —
+ * см. acme\webguard\Service\Settings::$dbOverrides.
+ *
+ * @package acme\webguard
+ */
+
+return [
+
+    // -----------------------------------------------------------------
+    //  Общие
+    // -----------------------------------------------------------------
+
+    /** @var int TTL кэша в секундах (кеш ботов/гео/служебных ключей) */
+    'cache_ttl' => 86400,
+
+    /** @var string HTML-шаблон страницы блокировки. {{captcha_widget}} — точка вставки капчи */
+    'block_page_template' => <<<'HTML'
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Доступ ограничен</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 500px; margin: 80px auto; text-align: center; }
+    p { color: #666; margin-bottom: 30px; }
+  </style>
+</head>
+<body>
+  <h1>Подтвердите, что вы не робот</h1>
+  <p>Ваш IP-адрес определяется как принадлежащий региону, для которого доступ к сайту ограничен. Если вы используете VPN — пройдите проверку.</p>
+  {{captcha_widget}}
+</body>
+</html>
+HTML,
+
+    /** @var int HTTP-статус страницы блокировки: 403 | 404 | 503 */
+    'block_http_status' => 403,
+
+    // -----------------------------------------------------------------
+    //  Гео-блокировка
+    // -----------------------------------------------------------------
+
+    'geoblock_enabled' => 0,
+    'geoblock_mode' => 'blacklist',              // blacklist | whitelist
+    'geoblock_preset' => '',                     // '' | cis | cis_border | all
+    'geoblock_countries' => 'RU,CN,KP,IR',
+    /**
+     * @var string Имя HTTP-заголовка с кодом страны ISO 3166-1 alpha-2.
+     * Для совместимости с Joomla-конфигом допускается запись в стиле $_SERVER
+     * (HTTP_GEOIP_COUNTRY_CODE) — ContextFactory её нормализует.
+     */
+    'geoblock_header_key' => 'X-Geoip-Country-Code',
+    'geoblock_missing_action' => 'allow',        // allow | deny
+
+    // -----------------------------------------------------------------
+    //  Белый список
+    // -----------------------------------------------------------------
+
+    'whitelist_enabled' => 0,
+    'whitelist_log' => 1,
+
+    // Правило 1: UTM и клик-идентификаторы
+    'wl_utm_enabled' => 1,
+    'wl_utm_mode' => 'any',                      // any | strict
+    'wl_utm_sources' => "yandex_direct\ngoogle_ads\nemail\nvk_ads",
+    'wl_utm_case_sensitive' => 0,
+    'wl_utm_cookie_ttl' => 2592000,              // 30 дней
+    'wl_utm_cookie_secure' => 1,
+    'wl_utm_detect_gclid' => 1,
+    'wl_utm_detect_yclid' => 1,
+    'wl_utm_detect_fbclid' => 1,
+    'wl_utm_detect_other' => 1,
+
+    // Правило 2: IP / CIDR
+    'wl_ip_enabled' => 0,
+    'wl_ip_list' => '',
+
+    // Правило 3: Referrer
+    'wl_ref_enabled' => 0,
+    'wl_ref_domains' => '',
+
+    // Правило 4: URL / маски
+    'wl_url_enabled' => 0,
+    'wl_url_list' => '',
+
+    // -----------------------------------------------------------------
+    //  Чёрный список
+    // -----------------------------------------------------------------
+
+    'blacklist_enabled' => 0,
+    'bl_ip_enabled' => 0,
+    'bl_ip_list' => '',
+    'bl_url_enabled' => 0,
+    'bl_url_list' => '',
+
+    // -----------------------------------------------------------------
+    //  Яндекс SmartCaptcha
+    // -----------------------------------------------------------------
+
+    'captcha_enabled' => 0,
+    'captcha_server_key' => '',
+    'captcha_client_key' => '',
+    'captcha_lang' => 'ru',
+    'captcha_invisible' => 0,
+    'captcha_verify_timeout' => 5,
+
+    // -----------------------------------------------------------------
+    //  Обнаружение поддельных роботов
+    // -----------------------------------------------------------------
+
+    'botdetect_enabled' => 0,
+    'botdetect_dns_verify' => 1,
+    'botdetect_whois_fallback' => 1,
+    'botdetect_known_bots' => <<<'BOTS'
+360spider:360.cn,so.com
+adidxbot:search.msn.com,bing.com
+amazonbot:amazon.com
+apis-google:googlebot.com,google.com
+applebot:apple.com
+archive.org_bot:archive.org
+baiduspider:baidu.com,baidu.jp
+bingbot:search.msn.com,bing.com
+bingpreview:search.msn.com,bing.com
+bitlybot:bit.ly
+bytespider:bytedance.com
+ccbot:commoncrawl.org
+chatgpt-user:openai.com
+claudebot:anthropic.com
+coccocbot:coccoc.com
+daumoa:daum.net
+discordbot:discord.com
+duckduckbot:duckduckgo.com
+duplexweb-google:googlebot.com,google.com
+embedly:embed.ly
+exabot:exalead.com
+feedfetcher-google:googlebot.com,google.com
+google-inspectiontool:googlebot.com,google.com
+google-read-aloud:googlebot.com,google.com
+googlebot:googlebot.com,google.com
+googleother:googlebot.com,google.com
+gptbot:openai.com
+ia_archiver:archive.org
+linkedinbot:linkedin.com
+mail.ru_bot:mail.ru
+mediapartners-google:googlebot.com,google.com
+meta-externalagent:facebook.com,fb.com,meta.com
+meta-externalfetcher:facebook.com,fb.com,meta.com
+meta-webindexer:meta.com,facebook.com,fb.com
+microsoftpreview:search.msn.com,bing.com
+mojeekbot:mojeek.com
+oai-searchbot:openai.com
+perplexitybot:perplexity.ai
+petalbot:petalsearch.com,huawei.com
+pinterestbot:pinterest.com
+qwantify:qwant.com
+redditbot:reddit.com
+seznambot:seznam.cz
+skypeuripreview:skype.com,microsoft.com
+slack-imgproxy:slack.com
+slackbot-linkexpanding:slack.com
+slurp:yahoo.com,crawl.yahoo.net
+sogou:sogou.com
+storebot-google:googlebot.com,google.com
+telegrambot:telegram.org
+viber:viber.com
+vkshare:vk.com,vk.ru
+whatsapp:whatsapp.com,facebook.com,fb.com
+yandexaccessibilitybot:yandex.ru,yandex.com,yandex.net
+yandexblogs:yandex.ru,yandex.com,yandex.net
+yandexbot:yandex.ru,yandex.com,yandex.net
+yandexfavicons:yandex.ru,yandex.com,yandex.net
+yandeximageresizer:yandex.ru,yandex.com,yandex.net
+yandeximages:yandex.ru,yandex.com,yandex.net
+yandexmedia:yandex.ru,yandex.com,yandex.net
+yandexmobilebot:yandex.ru,yandex.com,yandex.net
+yandexrenderresourcesbot:yandex.ru,yandex.com,yandex.net
+yandexturbo:yandex.ru,yandex.com,yandex.net
+yandexvideo:yandex.ru,yandex.com,yandex.net
+yeti:naver.com
+yisouspider:yisou.com
+BOTS,
+    'botdetect_country_bypass' => '',
+
+    // -----------------------------------------------------------------
+    //  Логирование
+    // -----------------------------------------------------------------
+
+    'logger_enabled' => 1,
+    'logger_db_ttl' => 30,                       // 0 = не удалять
+    'logger_log_geoblock' => 1,
+    'logger_log_fakebot' => 1,
+    'logger_log_whitelist' => 1,
+    'logger_log_blacklist' => 1,
+    'logger_log_info' => 0,
+    'logger_skip_static' => 1,
+    'logger_static_ext' => 'css,js,map,jpg,jpeg,png,gif,webp,svg,ico,woff,woff2,ttf,eot,mp4,webm,avi,mov,mp3,wav,pdf,txt,xml,zip,rar,7z',
+
+    // -----------------------------------------------------------------
+    //  Синхронизация с nginx
+    // -----------------------------------------------------------------
+
+    'geoblock_sync_server' => 0,
+    'geoblock_sync_conf_path' => '/etc/nginx/conf.d/webguard-blocked.auto.conf',
+    'geoblock_sync_maps_path' => '/etc/nginx/conf.d/webguard-maps.auto.conf',
+    /**
+     * @var string Команда проверки синтаксиса nginx. `sudo` из web-запроса недопустим:
+     * синхронизация выполняется только из CLI (yii webguard/sync-nginx), поэтому
+     * команда задаётся без sudo, а права выдаются через sudoers-правило.
+     */
+    'geoblock_sync_test_cmd' => 'nginx -t',
+    'geoblock_sync_reload_cmd' => 'nginx -s reload',
+    'geoblock_sync_bypass' => 1,
+    'geoblock_sync_bots' => 1,
+    'geoblock_sync_block_page' => 1,
+    'geoblock_sync_log_blocks' => 1,
+    'geoblock_sync_log_path' => '/var/log/nginx/webguard-block.log',
+    'geoblock_sync_log_skip_static' => 1,
+    'geoblock_sync_show_hint' => 1,
+
+    /**
+     * @var string Переменная nginx с кодом страны (в Joomla-плагине была захардкожена
+     * как $geoip2_data_country_code). Меняется под конкретную сборку: geoip2, geoip_country и т.п.
+     */
+    'geoip_var' => '$geoip2_data_country_code',
+
+    /**
+     * @var string Директория веб-корня для размещения статической страницы блокировки,
+     * если conf-файлы nginx лежат вне document root. Аналог JPATH_SITE.
+     * Пустое значение — брать Yii::getAlias('@webroot').
+     */
+    'webroot' => '',
+
+    // -----------------------------------------------------------------
+    //  Исключения (заменяет isAdmin() из Joomla)
+    // -----------------------------------------------------------------
+
+    /**
+     * @var string[] Префиксы pathInfo, которые guard не проверяет.
+     * ВАЖНО: на EVENT_BEFORE_REQUEST маршрут ещё не разрешён, поэтому
+     * исключения задаются по pathInfo, а не по route.
+     */
+    'except' => [
+        '/admin',
+        '/gii',
+        '/debug',
+    ],
+];

@@ -1,0 +1,12 @@
+<?php
+
+/**
+ * Английские переводы WebGuard.
+ *
+ * @package acme\webguard
+ */
+
+return [
+    'Или подтвердите, что вы не робот:' => 'Or confirm that you are not a robot:',
+    'Доступ ограничен.' => 'Access restricted.',
+];

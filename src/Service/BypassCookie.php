@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace acme\webguard\Service;
+
+use acme\webguard\Support\Tracking;
+use Yii;
+use yii\base\Component;
+use yii\web\Cookie;
+
+/**
+ * Установка долгоживущей куки _bypass.
+ *
+ * В Joomla-плагине заголовок Set-Cookie формировался вручную, потому что
+ * PHP 5.3 не умел SameSite. В Yii2 это делается штатным объектом Cookie —
+ * с корректным SameSite=Lax и Secure только по HTTPS.
+ *
+ * Кука ставится в двух случаях:
+ *   1. посетитель пришёл с UTM/click-id или с доверенного referrer'а;
+ *   2. посетитель успешно прошёл SmartCaptcha.
+ *
+ * @package acme\webguard\Service
+ */
+class BypassCookie extends Component
+{
+    /** @var string Имя куки */
+    public string $name = Tracking::BYPASS_COOKIE;
+
+    /** @var int Время жизни в секундах */
+    public int $ttl = 2592000; // 30 дней
+
+    /** @var bool Ставить Secure только при HTTPS */
+    public bool $secureOnly = true;
+
+    /** @var string SameSite-политика. Lax обязателен: с Strict кука не отправится при внешнем переходе */
+    public string $sameSite = Cookie::SAME_SITE_LAX;
+
+    /** @var string Путь */
+    public string $path = '/';
+
+    /** @var bool HttpOnly (кука не нужна JS — так безопаснее) */
+    public bool $httpOnly = true;
+
+    /**
+     * Настраивает куку из Settings.
+     */
+    public function configureFrom(Settings $settings): void
+    {
+        $this->ttl        = $settings->int('wl_utm_cookie_ttl', 2592000);
+        $this->secureOnly = $settings->bool('wl_utm_cookie_secure', true);
+    }
+
+    /**
+     * Добавляет куку _bypass в текущий ответ.
+     *
+     * Повторный вызов в рамках одного запроса безопасен: Yii перезапишет
+     * коллекцию по имени.
+     */
+    public function set(): void
+    {
+        $secure = $this->secureOnly ? $this->isHttps() : false;
+
+        Yii::$app->getResponse()->cookies->add(new Cookie([
+            'name' => $this->name,
+            'value' => '1',
+            'expire' => time() + $this->ttl,
+            'path' => $this->path,
+            'secure' => $secure,
+            'httpOnly' => $this->httpOnly,
+            'sameSite' => $this->sameSite,
+        ]));
+    }
+
+    /**
+     * Проверяет, является ли текущее соединение HTTPS.
+     *
+     * Учитывает прокси-заголовки через Request::getIsSecureConnection(),
+     * если в приложении настроены trustedHosts/secureHeaders.
+     */
+    public function isHttps(): bool
+    {
+        $request = Yii::$app->getRequest();
+
+        return method_exists($request, 'getIsSecureConnection') && $request->getIsSecureConnection();
+    }
+}
