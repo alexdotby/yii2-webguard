@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Smoke-прогон генератора nginx-конфига на РЕАЛЬНЫХ классах WebGuard.
  *
@@ -14,9 +12,9 @@ declare(strict_types=1);
 
 require __DIR__ . '/yii-stubs.php';
 
-spl_autoload_register(static function (string $class): void {
+spl_autoload_register(function ($class) {
     $prefix = 'acme\\webguard\\';
-    if (!str_starts_with($class, $prefix)) {
+    if (strpos($class, $prefix) !== 0) {
         return;
     }
 
@@ -57,13 +55,21 @@ $overrides = [
     'logger_static_ext' => 'css,js,png',
 ];
 
-$settings = new class($defaults, $overrides) extends Settings {
-    /** @param array<string, mixed> $overrides */
-    public function __construct(array $defaults, array $overrides)
+/**
+ * Настройки без БД: значения задаются прямо в defaults.
+ */
+class SmokeSettings extends Settings
+{
+    /**
+     * @param array $merged
+     */
+    public function __construct(array $merged)
     {
-        parent::__construct(['defaults' => array_merge($defaults, $overrides), 'dbOverrides' => false]);
+        parent::__construct(['defaults' => $merged, 'dbOverrides' => false]);
     }
-};
+}
+
+$settings = new SmokeSettings(array_merge($defaults, $overrides));
 
 $builder = new NginxConfigBuilder($settings);
 $builder->geoipVar = '$geoip2_data_country_code';
@@ -73,41 +79,65 @@ $location = $builder->locationConfig();
 $html     = $builder->blockHtml('<div id="captcha"></div>');
 $snippet  = $builder->manualSnippet();
 
-$checks = [
-    'maps: geo map открыт' => str_contains($maps, 'map $geoip2_data_country_code $webguard_geo_block {'),
-    'maps: страна CN в списке' => str_contains($maps, '    CN 1;'),
-    'maps: missing header → block' => str_contains($maps, '"" 1;'),
-    'maps: IP whitelist geo' => str_contains($maps, 'geo $webguard_ip_whitelist {'),
-    'maps: CIDR в whitelist' => str_contains($maps, '    10.0.0.0/8 1;'),
-    'maps: IP blacklist geo' => str_contains($maps, 'geo $webguard_ip_blacklist {'),
-    'maps: bot map по googlebot' => str_contains($maps, '~*googlebot 1;'),
-    'maps: referrer wildcard' => str_contains($maps, '~*//([^/]*\.)?example\.com 1;'),
-    'maps: referrer частичный домен' => str_contains($maps, '~*//([^/]*\.)?google\. 1;'),
-    'maps: URL blacklist заякорен для маски' => str_contains($maps, '~*^/catalog/.*$ 1;'),
-    'maps: URL blacklist по вхождению для точного' => str_contains($maps, '~*/wp-login\.php 1;'),
-    'maps: статика' => str_contains($maps, '~*\.(?:css|js|png)$ 1;'),
-    'maps: log_format' => str_contains($maps, 'log_format webguard_block'),
+/**
+ * Проверка вхождения подстроки (PHP 7.1: str_contains недоступен).
+ *
+ * @param string $haystack
+ * @param string $needle
+ * @return bool
+ */
+function has($haystack, $needle)
+{
+    return strpos($haystack, $needle) !== false;
+}
 
-    'location: self-exclusion' => str_contains($location, 'set $webguard_is_block_page 0;'),
+/**
+ * Проверка начала строки.
+ *
+ * @param string $haystack
+ * @param string $needle
+ * @return bool
+ */
+function startsWith($haystack, $needle)
+{
+    return strpos($haystack, $needle) === 0;
+}
+
+$checks = [
+    'maps: geo map открыт' => has($maps, 'map $geoip2_data_country_code $webguard_geo_block {'),
+    'maps: страна CN в списке' => has($maps, '    CN 1;'),
+    'maps: missing header → block' => has($maps, '"" 1;'),
+    'maps: IP whitelist geo' => has($maps, 'geo $webguard_ip_whitelist {'),
+    'maps: CIDR в whitelist' => has($maps, '    10.0.0.0/8 1;'),
+    'maps: IP blacklist geo' => has($maps, 'geo $webguard_ip_blacklist {'),
+    'maps: bot map по googlebot' => has($maps, '~*googlebot 1;'),
+    'maps: referrer wildcard' => has($maps, '~*//([^/]*\.)?example\.com 1;'),
+    'maps: referrer частичный домен' => has($maps, '~*//([^/]*\.)?google\. 1;'),
+    'maps: URL blacklist заякорен для маски' => has($maps, '~*^/catalog/.*$ 1;'),
+    'maps: URL blacklist по вхождению для точного' => has($maps, '~*/wp-login\.php 1;'),
+    'maps: статика' => has($maps, '~*\.(?:css|js|png)$ 1;'),
+    'maps: log_format' => has($maps, 'log_format webguard_block'),
+
+    'location: self-exclusion' => has($location, 'set $webguard_is_block_page 0;'),
     'location: IP blacklist форсирует' => preg_match('/webguard_ip_blacklist = 1.*?set \$webguard_block 1;/s', $location) === 1,
     'location: URL blacklist форсирует' => preg_match('/webguard_url_blacklist = 1.*?set \$webguard_block 1;/s', $location) === 1,
     'location: URL whitelist сбрасывает' => preg_match('/webguard_url_whitelist = 1.*?set \$webguard_block 0;/s', $location) === 1,
     'location: URL blacklist ПОСЛЕ IP whitelist' => strpos($location, '$webguard_url_blacklist = 1') > strpos($location, '$webguard_ip_whitelist = 1'),
-    'location: кука _bypass' => str_contains($location, 'if ($cookie__bypass = "1")'),
-    'location: UTM' => str_contains($location, 'if ($arg_utm_source = 1)'),
-    'location: click-id gclid' => str_contains($location, 'if ($arg_gclid = 1)'),
-    'location: токен капчи' => str_contains($location, 'if ($arg_webguard_captcha_token = 1)'),
+    'location: кука _bypass' => has($location, 'if ($cookie__bypass = "1")'),
+    'location: UTM' => has($location, 'if ($arg_utm_source = 1)'),
+    'location: click-id gclid' => has($location, 'if ($arg_gclid = 1)'),
+    'location: токен капчи' => has($location, 'if ($arg_webguard_captcha_token = 1)'),
     'location: self-exclusion reset ПОСЛЕ log_block' => strpos($location, 'Self-exclusion reset') > strpos($location, 'Block logging switch'),
-    'location: rewrite на страницу блокировки' => str_contains($location, 'rewrite ^ /webguard/webguard-blocked.html break;'),
-    'location: access_log с условием' => str_contains($location, 'access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_block;'),
+    'location: rewrite на страницу блокировки' => has($location, 'rewrite ^ /webguard/webguard-blocked.html break;'),
+    'location: access_log с условием' => has($location, 'access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_block;'),
 
-    'html: doctype' => str_starts_with($html, '<!DOCTYPE html>'),
-    'html: виджет капчи подставлен' => str_contains($html, '<div id="captcha"></div>'),
-    'html: плейсхолдер убран' => !str_contains($html, '{{captcha_widget}}'),
-    'html: noindex' => str_contains($html, 'noindex, nofollow'),
+    'html: doctype' => startsWith($html, '<!DOCTYPE html>'),
+    'html: виджет капчи подставлен' => has($html, '<div id="captcha"></div>'),
+    'html: плейсхолдер убран' => !has($html, '{{captcha_widget}}'),
+    'html: noindex' => has($html, 'noindex, nofollow'),
 
-    'snippet: include maps' => str_contains($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;'),
-    'snippet: include location' => str_contains($snippet, 'include /etc/nginx/conf.d/webguard-blocked.*.conf;'),
+    'snippet: include maps' => has($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;'),
+    'snippet: include location' => has($snippet, 'include /etc/nginx/conf.d/webguard-blocked.*.conf;'),
 ];
 
 $failed = 0;
@@ -120,7 +150,7 @@ foreach ($checks as $name => $ok) {
     }
 }
 
-echo "\n--- mounts/balance не важны; баланс фигурных скобок в конфигах ---\n";
+echo "\n--- баланс фигурных скобок в конфигах ---\n";
 foreach (['maps' => $maps, 'location' => $location] as $kind => $conf) {
     $open  = substr_count($conf, '{');
     $close = substr_count($conf, '}');
@@ -137,7 +167,7 @@ echo "========================================\n";
 
 // Сохраняем артефакты для ручного просмотра.
 $outDir = __DIR__ . '/out';
-@mkdir($outDir, 0o777, true);
+@mkdir($outDir, 0777, true);
 file_put_contents($outDir . '/webguard-maps.conf', $maps);
 file_put_contents($outDir . '/webguard-location.conf', $location);
 file_put_contents($outDir . '/webguard-blocked.html', $html);

@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Прогон юнит-тестов WebGuard без composer install.
  *
@@ -20,9 +18,9 @@ if (!class_exists('yii\base\Component')) {
     require __DIR__ . '/yii-stubs.php';
 }
 
-spl_autoload_register(static function (string $class): void {
+spl_autoload_register(function ($class) {
     $prefix = 'acme\\webguard\\';
-    if (!str_starts_with($class, $prefix)) {
+    if (strpos($class, $prefix) !== 0) {
         return;
     }
 
@@ -40,8 +38,8 @@ spl_autoload_register(static function (string $class): void {
 });
 
 $files = array_merge(
-    glob(__DIR__ . '/../Support/*Test.php') ?: [],
-    glob(__DIR__ . '/../Service/*Test.php') ?: [],
+    glob(__DIR__ . '/../Support/*Test.php'),
+    glob(__DIR__ . '/../Service/*Test.php')
 );
 
 $passed = 0;
@@ -63,14 +61,20 @@ foreach ($files as $file) {
     $instance   = $reflection->newInstance();
 
     foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-        if (!str_starts_with($method->getName(), 'test')) {
+        if (strpos($method->getName(), 'test') !== 0) {
             continue;
         }
 
         try {
             // setUp() вызывается перед каждым тестом, как в PHPUnit.
+            // Метод protected, поэтому в PHP 7.1 нужно открыть доступ явно
+            // (setAccessible(true)) — без него ReflectionMethod::invoke падает.
             if ($reflection->hasMethod('setUp')) {
-                $reflection->getMethod('setUp')->invoke($instance);
+                $setUp = $reflection->getMethod('setUp');
+                if (method_exists($setUp, 'setAccessible')) {
+                    $setUp->setAccessible(true);
+                }
+                $setUp->invoke($instance);
             }
 
             $method->invoke($instance);

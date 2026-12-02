@@ -1,11 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\migrations;
-
-use yii\db\Migration;
-
 /**
  * Оверрайды настроек WebGuard, изменённые в админке.
  *
@@ -15,10 +9,20 @@ use yii\db\Migration;
  *
  * Применение:
  *   yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
+ *
+ * @package acme\webguard\migrations
  */
+
+namespace acme\webguard\migrations;
+
+use yii\db\Migration;
+
 class m260101_000002_create_webguard_setting_table extends Migration
 {
-    public function safeUp(): void
+    /**
+     * @return void
+     */
+    public function safeUp()
     {
         $this->createTable('{{%webguard_setting}}', [
             'key' => $this->string(64)->notNull()->comment('Имя параметра'),
@@ -29,7 +33,10 @@ class m260101_000002_create_webguard_setting_table extends Migration
         $this->addPrimaryKey('pk-webguard_setting', '{{%webguard_setting}}', 'key');
     }
 
-    public function safeDown(): void
+    /**
+     * @return void
+     */
+    public function safeDown()
     {
         $this->dropTable('{{%webguard_setting}}');
     }

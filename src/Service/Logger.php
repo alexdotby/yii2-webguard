@@ -1,16 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Model\WebguardLog;
-use acme\webguard\Support\Csv;
-use Yii;
-use yii\base\Component;
-use yii\helpers\Json;
-
 /**
  * Журнал событий безопасности.
  *
@@ -23,32 +12,42 @@ use yii\helpers\Json;
  *
  * @package acme\webguard\Service
  */
+
+namespace acme\webguard\Service;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Model\WebguardLog;
+use acme\webguard\Support\Csv;
+use Yii;
+use yii\base\Component;
+use yii\helpers\Json;
+
 class Logger extends Component
 {
     /** @var string Канал штатного лога Yii */
-    public const LOG_CATEGORY = 'webguard';
+    const LOG_CATEGORY = 'webguard';
 
     /** @var RequestContext|null Контекст текущего запроса */
-    public ?RequestContext $context = null;
+    public $context;
 
     /** @var bool Включено ли логирование в БД */
-    public bool $enabled = true;
+    public $enabled = true;
 
     /** @var int Срок хранения записей в днях (0 — не удалять) */
-    public int $dbTtl = 30;
+    public $dbTtl = 30;
 
     /** @var bool Пропускать запросы к статическим файлам */
-    public bool $skipStatic = true;
+    public $skipStatic = true;
 
     /** @var string[] Расширения, считающиеся статикой */
-    public array $staticExtensions = [
+    public $staticExtensions = [
         'css', 'js', 'map', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico',
         'woff', 'woff2', 'ttf', 'eot', 'mp4', 'webm', 'avi', 'mov', 'mp3', 'wav',
         'pdf', 'txt', 'xml', 'zip', 'rar', '7z',
     ];
 
     /** @var array<string, bool> Префикс события => логировать ли */
-    public array $categoryFlags = [
+    public $categoryFlags = [
         'GEO' => true,
         'FAK' => true,
         'BOT' => true,
@@ -62,16 +61,18 @@ class Logger extends Component
     /**
      * Настраивает логгер из Settings и привязывает контекст запроса.
      *
+     * @param Settings            $settings
      * @param RequestContext|null $ctx Контекст текущего запроса. null — логгер
      *                                 используется вне запроса (консоль):
      *                                 события пишутся без IP/URL.
+     * @return void
      */
-    public function configureFrom(Settings $settings, ?RequestContext $ctx = null): void
+    public function configureFrom(Settings $settings, RequestContext $ctx = null)
     {
-        $this->context        = $ctx;
-        $this->enabled        = $settings->bool('logger_enabled', true);
-        $this->dbTtl          = $settings->int('logger_db_ttl', 30);
-        $this->skipStatic     = $settings->bool('logger_skip_static', true);
+        $this->context          = $ctx;
+        $this->enabled          = $settings->bool('logger_enabled', true);
+        $this->dbTtl            = $settings->int('logger_db_ttl', 30);
+        $this->skipStatic       = $settings->bool('logger_skip_static', true);
         $this->staticExtensions = Csv::staticExtensions($settings->string('logger_static_ext', ''));
 
         $this->categoryFlags = [
@@ -89,10 +90,13 @@ class Logger extends Component
     /**
      * Записывает событие в журнал.
      *
-     * @param array<string, mixed> $data Дополнительные данные (уйдут в JSON)
+     * @param string               $event
+     * @param string               $message
+     * @param array<string, mixed> $data  Дополнительные данные (уйдут в JSON)
      * @param bool                 $force Записать даже при фильтре статики
+     * @return void
      */
-    public function event(string $event, string $message, array $data = [], bool $force = false): void
+    public function event($event, $message, array $data = [], $force = false)
     {
         // Информационные события не пишутся в БД (в Joomla-версии так же) —
         // но всегда попадают в штатный лог Yii.
@@ -112,11 +116,11 @@ class Logger extends Component
         $log->setAttributes([
             'event' => mb_strtoupper(mb_substr($event, 0, 30)),
             'message' => mb_substr($message, 0, 255),
-            'ip' => $ctx?->ip ?? '',
-            'country' => $ctx?->countryCode() ?? '--',
-            'user_agent' => mb_substr($ctx?->userAgent ?? '', 0, 255),
-            'url' => mb_substr($ctx?->requestUri ?? '', 0, 1024),
-            'referrer' => mb_substr($ctx?->referrer ?? '', 0, 1024),
+            'ip' => $ctx !== null ? $ctx->getIp() : '',
+            'country' => $ctx !== null ? $ctx->countryCode() : '--',
+            'user_agent' => mb_substr($ctx !== null ? $ctx->getUserAgent() : '', 0, 255),
+            'url' => mb_substr($ctx !== null ? $ctx->getRequestUri() : '', 0, 1024),
+            'referrer' => mb_substr($ctx !== null ? $ctx->getReferrer() : '', 0, 1024),
             'data' => $data !== [] ? Json::encode($data) : null,
             'created_at' => date('Y-m-d H:i:s'),
         ], false);
@@ -125,19 +129,22 @@ class Logger extends Component
         // но ошибка записи не должна валить сайт.
         try {
             $log->save(false);
-        } catch (\Throwable $e) {
+        } catch (\Exception $e) {
             Yii::error('WebGuard: не удалось записать событие в журнал: ' . $e->getMessage(), self::LOG_CATEGORY);
         }
     }
 
     /**
      * Нужно ли логировать событие с таким кодом.
+     *
+     * @param string $event
+     * @return bool
      */
-    public function isLoggable(string $event): bool
+    public function isLoggable($event)
     {
         $prefix = strtoupper(substr($event, 0, 3));
 
-        return $this->categoryFlags[$prefix] ?? true; // ERROR и прочее — всегда
+        return isset($this->categoryFlags[$prefix]) ? $this->categoryFlags[$prefix] : true;
     }
 
     /**
@@ -145,7 +152,7 @@ class Logger extends Component
      *
      * @return int Число удалённых записей
      */
-    public function purge(): int
+    public function purge()
     {
         if ($this->dbTtl <= 0) {
             return 0;
@@ -158,14 +165,16 @@ class Logger extends Component
 
     /**
      * Является ли запрос запросом к статическому файлу.
+     *
+     * @return bool
      */
-    public function isStaticRequest(): bool
+    public function isStaticRequest()
     {
         if (!$this->skipStatic || $this->staticExtensions === []) {
             return false;
         }
 
-        $ext = $this->context?->extension() ?? '';
+        $ext = $this->context !== null ? $this->context->extension() : '';
 
         return $ext !== '' && in_array($ext, $this->staticExtensions, true);
     }

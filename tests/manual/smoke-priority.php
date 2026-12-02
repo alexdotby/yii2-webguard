@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Интеграционная проверка ПРИОРИТЕТОВ конвейера WebGuard на реальных guard'ах.
  *
@@ -21,9 +19,9 @@ declare(strict_types=1);
 
 require __DIR__ . '/yii-stubs.php';
 
-spl_autoload_register(static function (string $class): void {
+spl_autoload_register(function ($class) {
     $prefix = 'acme\\webguard\\';
-    if (!str_starts_with($class, $prefix)) {
+    if (strpos($class, $prefix) !== 0) {
         return;
     }
 
@@ -39,36 +37,48 @@ use acme\webguard\Dto\RequestContext;
 use acme\webguard\Guard\BlacklistGuard;
 use acme\webguard\Guard\GeoblockGuard;
 use acme\webguard\Guard\WhitelistGuard;
+use acme\webguard\Service\Blocker;
 use acme\webguard\Service\BypassCookie;
+use acme\webguard\Service\Logger;
 use acme\webguard\Service\Settings;
-use acme\webguard\Support\Csv;
 
-/** Блокировка «прерывает» выполнение этим исключением. */
+/**
+ * Блокировка «прерывает» выполнение этим исключением.
+ */
 class BlockedException extends RuntimeException
 {
-    public function __construct(public string $event)
+    public $event;
+
+    /**
+     * @param string $event
+     */
+    public function __construct($event)
     {
+        $this->event = $event;
+
         parent::__construct("Blocked: {$event}");
     }
 }
 
-/** Заглушка Blocker: фиксирует событие вместо завершения запроса. */
-class RecordingBlocker extends \acme\webguard\Service\Blocker
+/**
+ * Заглушка Blocker: фиксирует событие вместо завершения запроса.
+ */
+class RecordingBlocker extends Blocker
 {
-    public array $blocked = [];
+    public $blocked = [];
 
     public function __construct()
     {
     }
 
-    public function block(string $event, ?string $template = null): never
+    public function block($event, $template = null)
     {
         $this->blocked[] = $event;
 
         throw new BlockedException($event);
     }
 
-    public function blockWithCaptcha(string $event, ?string $template = null): never
+    public function blockWithCaptcha($event, $template = null)
     {
         $this->blocked[] = 'CAPTCHA:' . $event;
 
@@ -76,23 +86,27 @@ class RecordingBlocker extends \acme\webguard\Service\Blocker
     }
 }
 
-/** Заглушка куки: фиксирует установку. */
+/**
+ * Заглушка куки: фиксирует установку.
+ */
 class RecordingCookie extends BypassCookie
 {
-    public int $setCount = 0;
+    public $setCount = 0;
 
-    public function set(): void
+    public function set()
     {
         $this->setCount++;
     }
 }
 
-/** Заглушка логгера: собирает события. */
-class RecordingLogger extends \acme\webguard\Service\Logger
+/**
+ * Заглушка логгера: собирает события.
+ */
+class RecordingLogger extends Logger
 {
-    public array $events = [];
+    public $events = [];
 
-    public function event(string $event, string $message, array $data = [], bool $force = false): void
+    public function event($event, $message, array $data = [], $force = false)
     {
         $this->events[] = $event;
     }
@@ -101,42 +115,58 @@ class RecordingLogger extends \acme\webguard\Service\Logger
 /**
  * Настройки без БД: значения задаются прямо в defaults.
  */
-function makeSettings(array $overrides): Settings
+class PrioritySettings extends Settings
+{
+    /**
+     * @param array $merged
+     */
+    public function __construct(array $merged)
+    {
+        parent::__construct(['defaults' => $merged, 'dbOverrides' => false]);
+    }
+}
+
+/**
+ * @param array $overrides
+ * @return Settings
+ */
+function makeSettings(array $overrides)
 {
     $defaults = require dirname(__DIR__, 2) . '/config/webguard.php';
 
-    return new class (array_merge($defaults, $overrides)) extends Settings {
-        public function __construct(array $merged)
-        {
-            parent::__construct(['defaults' => $merged, 'dbOverrides' => false]);
-        }
-    };
+    return new PrioritySettings(array_merge($defaults, $overrides));
 }
 
-function makeContext(array $overrides = []): RequestContext
+/**
+ * @param array $overrides
+ * @return RequestContext
+ */
+function makeContext(array $overrides = [])
 {
     return new RequestContext(
-        ip: $overrides['ip'] ?? '203.0.113.10',
-        userAgent: $overrides['userAgent'] ?? 'Mozilla/5.0',
-        referrer: $overrides['referrer'] ?? '',
-        requestUri: $overrides['requestUri'] ?? '/catalog/item',
-        country: $overrides['country'] ?? 'RU',
-        bypassCookie: $overrides['bypassCookie'] ?? '',
-        params: $overrides['params'] ?? [],
+        isset($overrides['ip']) ? $overrides['ip'] : '203.0.113.10',
+        isset($overrides['userAgent']) ? $overrides['userAgent'] : 'Mozilla/5.0',
+        isset($overrides['referrer']) ? $overrides['referrer'] : '',
+        isset($overrides['requestUri']) ? $overrides['requestUri'] : '/catalog/item',
+        isset($overrides['country']) ? $overrides['country'] : 'RU',
+        isset($overrides['bypassCookie']) ? $overrides['bypassCookie'] : '',
+        isset($overrides['params']) ? $overrides['params'] : []
     );
 }
 
 /**
  * Прогоняет конвейер в порядке плагина.
  *
- * @return array{blocked: ?string, cookieSet: int, events: string[]}
+ * @param Settings       $settings
+ * @param RequestContext $ctx
+ * @return array{blocked: string|null, cookieSet: int, events: string[]}
  */
-function runPipeline(Settings $settings, RequestContext $ctx): array
+function runPipeline(Settings $settings, RequestContext $ctx)
 {
     $blocker = new RecordingBlocker();
     $cookie  = new RecordingCookie();
     $cookie->configureFrom($settings);
-    $logger  = new RecordingLogger();
+    $logger = new RecordingLogger();
     $logger->configureFrom($settings, $ctx);
 
     $whitelist = new WhitelistGuard($settings, $logger, $blocker, $cookie);

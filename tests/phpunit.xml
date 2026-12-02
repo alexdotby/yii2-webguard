@@ -3,17 +3,16 @@
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="tests/bootstrap.php"
          colors="true"
-         failOnWarning="true"
-         cacheDirectory=".phpunit.cache">
+         cacheResult="false">
     <testsuites>
         <testsuite name="webguard">
             <directory>tests/Support</directory>
             <directory>tests/Service</directory>
         </testsuite>
     </testsuites>
-    <source>
-        <include>
+    <filter>
+        <whitelist>
             <directory suffix=".php">src</directory>
-        </include>
-    </source>
+        </whitelist>
+    </filter>
 </phpunit>

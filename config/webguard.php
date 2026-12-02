@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Единый источник правды по параметрам Advanced WebGuard для Yii2.
  *
@@ -15,20 +16,15 @@
  * Значения можно переопределять в админке (таблица webguard_setting) —
  * см. acme\webguard\Service\Settings::$dbOverrides.
  *
+ * ВАЖНО (PHP 7.1): многострочные значения заданы heredoc-синтаксисом, а
+ * закрывающий маркер не может стоять в одной строке с запятой — поэтому
+ * значения сначала присваиваются переменным, а уже они попадают в массив.
+ * Гибкий heredoc (с отступом у маркера) и запятая после маркера — PHP 7.3+.
+ *
  * @package acme\webguard
  */
 
-return [
-
-    // -----------------------------------------------------------------
-    //  Общие
-    // -----------------------------------------------------------------
-
-    /** @var int TTL кэша в секундах (кеш ботов/гео/служебных ключей) */
-    'cache_ttl' => 86400,
-
-    /** @var string HTML-шаблон страницы блокировки. {{captcha_widget}} — точка вставки капчи */
-    'block_page_template' => <<<'HTML'
+$blockPageTemplate = <<<'HTML'
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -47,7 +43,88 @@ return [
   {{captcha_widget}}
 </body>
 </html>
-HTML,
+HTML;
+
+$knownBots = <<<'BOTS'
+360spider:360.cn,so.com
+adidxbot:search.msn.com,bing.com
+amazonbot:amazon.com
+apis-google:googlebot.com,google.com
+applebot:apple.com
+archive.org_bot:archive.org
+baiduspider:baidu.com,baidu.jp
+bingbot:search.msn.com,bing.com
+bingpreview:search.msn.com,bing.com
+bitlybot:bit.ly
+bytespider:bytedance.com
+ccbot:commoncrawl.org
+chatgpt-user:openai.com
+claudebot:anthropic.com
+coccocbot:coccoc.com
+daumoa:daum.net
+discordbot:discord.com
+duckduckbot:duckduckgo.com
+duplexweb-google:googlebot.com,google.com
+embedly:embed.ly
+exabot:exalead.com
+feedfetcher-google:googlebot.com,google.com
+google-inspectiontool:googlebot.com,google.com
+google-read-aloud:googlebot.com,google.com
+googlebot:googlebot.com,google.com
+googleother:googlebot.com,google.com
+gptbot:openai.com
+ia_archiver:archive.org
+linkedinbot:linkedin.com
+mail.ru_bot:mail.ru
+mediapartners-google:googlebot.com,google.com
+meta-externalagent:facebook.com,fb.com,meta.com
+meta-externalfetcher:facebook.com,fb.com,meta.com
+meta-webindexer:meta.com,facebook.com,fb.com
+microsoftpreview:search.msn.com,bing.com
+mojeekbot:mojeek.com
+oai-searchbot:openai.com
+perplexitybot:perplexity.ai
+petalbot:petalsearch.com,huawei.com
+pinterestbot:pinterest.com
+qwantify:qwant.com
+redditbot:reddit.com
+seznambot:seznam.cz
+skypeuripreview:skype.com,microsoft.com
+slack-imgproxy:slack.com
+slackbot-linkexpanding:slack.com
+slurp:yahoo.com,crawl.yahoo.net
+sogou:sogou.com
+storebot-google:googlebot.com,google.com
+telegrambot:telegram.org
+viber:viber.com
+vkshare:vk.com,vk.ru
+whatsapp:whatsapp.com,facebook.com,fb.com
+yandexaccessibilitybot:yandex.ru,yandex.com,yandex.net
+yandexblogs:yandex.ru,yandex.com,yandex.net
+yandexbot:yandex.ru,yandex.com,yandex.net
+yandexfavicons:yandex.ru,yandex.com,yandex.net
+yandeximageresizer:yandex.ru,yandex.com,yandex.net
+yandeximages:yandex.ru,yandex.com,yandex.net
+yandexmedia:yandex.ru,yandex.com,yandex.net
+yandexmobilebot:yandex.ru,yandex.com,yandex.net
+yandexrenderresourcesbot:yandex.ru,yandex.com,yandex.net
+yandexturbo:yandex.ru,yandex.com,yandex.net
+yandexvideo:yandex.ru,yandex.com,yandex.net
+yeti:naver.com
+yisouspider:yisou.com
+BOTS;
+
+return [
+
+    // -----------------------------------------------------------------
+    //  Общие
+    // -----------------------------------------------------------------
+
+    /** @var int TTL кэша в секундах (кеш ботов/гео/служебных ключей) */
+    'cache_ttl' => 86400,
+
+    /** @var string HTML-шаблон страницы блокировки. {{captcha_widget}} — точка вставки капчи */
+    'block_page_template' => $blockPageTemplate,
 
     /** @var int HTTP-статус страницы блокировки: 403 | 404 | 503 */
     'block_http_status' => 403,
@@ -127,74 +204,7 @@ HTML,
     'botdetect_enabled' => 0,
     'botdetect_dns_verify' => 1,
     'botdetect_whois_fallback' => 1,
-    'botdetect_known_bots' => <<<'BOTS'
-360spider:360.cn,so.com
-adidxbot:search.msn.com,bing.com
-amazonbot:amazon.com
-apis-google:googlebot.com,google.com
-applebot:apple.com
-archive.org_bot:archive.org
-baiduspider:baidu.com,baidu.jp
-bingbot:search.msn.com,bing.com
-bingpreview:search.msn.com,bing.com
-bitlybot:bit.ly
-bytespider:bytedance.com
-ccbot:commoncrawl.org
-chatgpt-user:openai.com
-claudebot:anthropic.com
-coccocbot:coccoc.com
-daumoa:daum.net
-discordbot:discord.com
-duckduckbot:duckduckgo.com
-duplexweb-google:googlebot.com,google.com
-embedly:embed.ly
-exabot:exalead.com
-feedfetcher-google:googlebot.com,google.com
-google-inspectiontool:googlebot.com,google.com
-google-read-aloud:googlebot.com,google.com
-googlebot:googlebot.com,google.com
-googleother:googlebot.com,google.com
-gptbot:openai.com
-ia_archiver:archive.org
-linkedinbot:linkedin.com
-mail.ru_bot:mail.ru
-mediapartners-google:googlebot.com,google.com
-meta-externalagent:facebook.com,fb.com,meta.com
-meta-externalfetcher:facebook.com,fb.com,meta.com
-meta-webindexer:meta.com,facebook.com,fb.com
-microsoftpreview:search.msn.com,bing.com
-mojeekbot:mojeek.com
-oai-searchbot:openai.com
-perplexitybot:perplexity.ai
-petalbot:petalsearch.com,huawei.com
-pinterestbot:pinterest.com
-qwantify:qwant.com
-redditbot:reddit.com
-seznambot:seznam.cz
-skypeuripreview:skype.com,microsoft.com
-slack-imgproxy:slack.com
-slackbot-linkexpanding:slack.com
-slurp:yahoo.com,crawl.yahoo.net
-sogou:sogou.com
-storebot-google:googlebot.com,google.com
-telegrambot:telegram.org
-viber:viber.com
-vkshare:vk.com,vk.ru
-whatsapp:whatsapp.com,facebook.com,fb.com
-yandexaccessibilitybot:yandex.ru,yandex.com,yandex.net
-yandexblogs:yandex.ru,yandex.com,yandex.net
-yandexbot:yandex.ru,yandex.com,yandex.net
-yandexfavicons:yandex.ru,yandex.com,yandex.net
-yandeximageresizer:yandex.ru,yandex.com,yandex.net
-yandeximages:yandex.ru,yandex.com,yandex.net
-yandexmedia:yandex.ru,yandex.com,yandex.net
-yandexmobilebot:yandex.ru,yandex.com,yandex.net
-yandexrenderresourcesbot:yandex.ru,yandex.com,yandex.net
-yandexturbo:yandex.ru,yandex.com,yandex.net
-yandexvideo:yandex.ru,yandex.com,yandex.net
-yeti:naver.com
-yisouspider:yisou.com
-BOTS,
+    'botdetect_known_bots' => $knownBots,
     'botdetect_country_bypass' => '',
 
     // -----------------------------------------------------------------
@@ -223,8 +233,7 @@ BOTS,
      * синхронизация выполняется только из CLI (yii webguard/sync-nginx), поэтому
      * команда задаётся без sudo, а права выдаются через sudoers-правило.
      */
-    'geoblock_sync_test_cmd' => 'nginx -t',
-    'geoblock_sync_reload_cmd' => 'nginx -s reload',
+    'geoblock_sync_test_cmd' => 'nginx -t',    'geoblock_sync_reload_cmd' => 'nginx -s reload',
     'geoblock_sync_bypass' => 1,
     'geoblock_sync_bots' => 1,
     'geoblock_sync_block_page' => 1,

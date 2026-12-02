@@ -1,11 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Model;
-
-use yii\db\ActiveRecord;
-
 /**
  * Запись журнала событий безопасности.
  *
@@ -25,20 +19,27 @@ use yii\db\ActiveRecord;
  *
  * @package acme\webguard\Model
  */
+
+namespace acme\webguard\Model;
+
+use yii\db\ActiveRecord;
+
 class WebguardLog extends ActiveRecord
 {
     /**
      * {@inheritdoc}
+     * @return string
      */
-    public static function tableName(): string
+    public static function tableName()
     {
         return '{{%webguard_log}}';
     }
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function rules(): array
+    public function rules()
     {
         return [
             [['event'], 'required'],
@@ -55,8 +56,9 @@ class WebguardLog extends ActiveRecord
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function attributeLabels(): array
+    public function attributeLabels()
     {
         return [
             'id' => 'ID',
@@ -77,7 +79,7 @@ class WebguardLog extends ActiveRecord
      *
      * @return array<string, mixed>
      */
-    public function decodedData(): array
+    public function decodedData()
     {
         if ($this->data === null || $this->data === '') {
             return [];

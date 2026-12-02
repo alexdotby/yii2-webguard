@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Формирование HTML и HTTP-строк страницы блокировки.
  *
@@ -12,32 +8,41 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class BlockHtml
 {
     /** @var array<int, string> Карта HTTP-код → статусная строка */
-    public const STATUS_LINES = [
+    const STATUS_LINES = [
         403 => '403 Forbidden',
         404 => '404 Not Found',
         503 => '503 Service Unavailable',
     ];
 
     /** @var string Плейсхолдер виджета капчи в шаблоне */
-    public const CAPTCHA_PLACEHOLDER = '{{captcha_widget}}';
+    const CAPTCHA_PLACEHOLDER = '{{captcha_widget}}';
 
     /**
      * Статусная строка по коду (неизвестный код → 403).
+     *
+     * @param int $code
+     * @return string
      */
-    public static function statusLine(int $code): string
+    public static function statusLine($code)
     {
-        return self::STATUS_LINES[$code] ?? self::STATUS_LINES[403];
+        return isset(self::STATUS_LINES[$code]) ? self::STATUS_LINES[$code] : self::STATUS_LINES[403];
     }
 
     /**
      * Приводит код статуса к одному из поддерживаемых значений.
+     *
+     * @param int $code
+     * @return int
      */
-    public static function normalizeStatus(int $code): int
+    public static function normalizeStatus($code)
     {
-        return isset(self::STATUS_LINES[$code]) ? $code : 403;
+        return isset(self::STATUS_LINES[$code]) ? (int) $code : 403;
     }
 
     /**
@@ -46,8 +51,12 @@ final class BlockHtml
      * Если $message начинается с '<' (после trim) — считается готовым HTML
      * и возвращается как есть (так работало и в плагине). Иначе оборачивается
      * в минимальный шаблон с экранированием.
+     *
+     * @param string $message
+     * @param int    $httpStatus
+     * @return string
      */
-    public static function build(string $message, int $httpStatus = 403): string
+    public static function build($message, $httpStatus = 403)
     {
         $trimmed = trim($message);
 
@@ -70,16 +79,23 @@ final class BlockHtml
      *
      * Если плейсхолдера нет — возвращает шаблон без изменений (как в плагине
      * str_replace работал и в этом случае).
+     *
+     * @param string $template
+     * @param string $widget
+     * @return string
      */
-    public static function withCaptcha(string $template, string $widget): string
+    public static function withCaptcha($template, $widget)
     {
         return str_replace(self::CAPTCHA_PLACEHOLDER, $widget, $template);
     }
 
     /**
      * Убирает плейсхолдер капчи из шаблона (жёсткая блокировка).
+     *
+     * @param string $template
+     * @return string
      */
-    public static function withoutCaptcha(string $template): string
+    public static function withoutCaptcha($template)
     {
         return str_replace(self::CAPTCHA_PLACEHOLDER, '', $template);
     }
@@ -92,8 +108,10 @@ final class BlockHtml
      *
      * @deprecated используется только при генерации set-директивы (старый путь);
      *             актуальная синхронизация пишет статический HTML-файл.
+     * @param string $html
+     * @return string
      */
-    public static function escapeForNginx(string $html): string
+    public static function escapeForNginx($html)
     {
         $html = str_replace('\\', '\\\\', $html);
         $html = str_replace('"', '\\"', $html);

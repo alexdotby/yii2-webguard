@@ -1,12 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Module;
-
-use Yii;
-use yii\base\Module as BaseModule;
-
 /**
  * Админка WebGuard: настройки, журнал событий, синхронизация nginx.
  *
@@ -25,6 +18,12 @@ use yii\base\Module as BaseModule;
  *
  * @package acme\webguard\Module
  */
+
+namespace acme\webguard\Module;
+
+use Yii;
+use yii\base\Module as BaseModule;
+
 class WebguardAdminModule extends BaseModule
 {
     /**
@@ -32,15 +31,16 @@ class WebguardAdminModule extends BaseModule
      *               разрешён доступ. Пустой массив — доступ не ограничивается
      *               модулем (контроль остаётся на приложении).
      */
-    public array $allowedRoles = ['admin'];
+    public $allowedRoles = ['admin'];
 
     /** @var bool Разрешить запись конфигов nginx из админки (exec всё равно запрещён) */
-    public bool $allowNginxSync = true;
+    public $allowNginxSync = true;
 
     /**
      * {@inheritdoc}
+     * @return void
      */
-    public function init(): void
+    public function init()
     {
         parent::init();
 
@@ -54,8 +54,10 @@ class WebguardAdminModule extends BaseModule
      *
      * Проверка вынесена в модуль, чтобы не дублировать AccessControl
      * в каждом контроллере.
+     *
+     * @return bool
      */
-    public function canAccess(): bool
+    public function canAccess()
     {
         if ($this->allowedRoles === []) {
             return true;

@@ -1,16 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service\Nginx;
-
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use Symfony\Component\Process\Process;
-use Yii;
-use yii\base\Component;
-
 /**
  * Синхронизация правил WebGuard с nginx.
  *
@@ -23,22 +12,54 @@ use yii\base\Component;
  *
  * @package acme\webguard\Service\Nginx
  */
+
+namespace acme\webguard\Service\Nginx;
+
+use acme\webguard\Service\CaptchaService;
+use acme\webguard\Service\Logger;
+use acme\webguard\Service\Settings;
+use Symfony\Component\Process\Process;
+use Yii;
+use yii\base\Component;
+
 class NginxSync extends Component
 {
-    public function __construct(
-        private readonly Settings $settings,
-        private readonly Logger $logger,
-        private readonly NginxConfigBuilder $builder,
-        private readonly ?CaptchaService $captcha = null,
-        array $config = [],
-    ) {
-        parent::__construct($config);
-    }
+    /** @var Settings */
+    private $settings;
+
+    /** @var Logger */
+    private $logger;
+
+    /** @var NginxConfigBuilder */
+    private $builder;
+
+    /** @var CaptchaService|null */
+    private $captcha;
+
+    /** @var bool Разрешить выполнение nginx -t и reload (только CLI) */
+    public $allowExec = false;
 
     /**
-     * @var bool Разрешить выполнение nginx -t и reload (только CLI)
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param NginxConfigBuilder  $builder
+     * @param CaptchaService|null $captcha
+     * @param array               $config
      */
-    public bool $allowExec = false;
+    public function __construct(
+        Settings $settings,
+        Logger $logger,
+        NginxConfigBuilder $builder,
+        CaptchaService $captcha = null,
+        array $config = []
+    ) {
+        $this->settings = $settings;
+        $this->logger   = $logger;
+        $this->builder  = $builder;
+        $this->captcha  = $captcha;
+
+        parent::__construct($config);
+    }
 
     /**
      * Записывает конфиги и (опционально) перезагружает nginx.
@@ -46,9 +67,9 @@ class NginxSync extends Component
      * @param bool|null $allowExec Явное разрешение exec (перебивает свойство)
      * @return array{executed: bool, success: bool, written: string[], errors: string[], snippet: string}
      */
-    public function sync(?bool $allowExec = null): array
+    public function sync($allowExec = null)
     {
-        $exec    = $allowExec ?? $this->allowExec;
+        $exec    = $allowExec !== null ? $allowExec : $this->allowExec;
         $snippet = $this->builder->manualSnippet();
 
         $result = [
@@ -81,9 +102,10 @@ class NginxSync extends Component
         }
 
         // 3. статический HTML страницы блокировки
-        $widget = $opts['captchaEnabled'] && $this->captcha?->isConfigured()
-            ? $this->captcha->widget(true)
-            : '';
+        $widget = '';
+        if ($opts['captchaEnabled'] && $this->captcha !== null && $this->captcha->isConfigured()) {
+            $widget = $this->captcha->widget(true);
+        }
 
         if (!$this->writeFile($opts['blockHtmlPath'], $this->builder->blockHtml($widget))) {
             $result['errors'][] = 'Cannot write block HTML: ' . $opts['blockHtmlPath'];
@@ -109,11 +131,11 @@ class NginxSync extends Component
         // 4. nginx -t
         $testCmd = trim((string) $opts['testCmd']);
         if ($testCmd !== '') {
-            [$ok, $output] = $this->run($testCmd);
+            $test = $this->run($testCmd);
 
-            if (!$ok) {
-                $this->logger->event('SYNC_ERROR', 'nginx -t failed: ' . $output);
-                $result['errors'][] = 'nginx -t failed: ' . $output;
+            if (!$test[0]) {
+                $this->logger->event('SYNC_ERROR', 'nginx -t failed: ' . $test[1]);
+                $result['errors'][] = 'nginx -t failed: ' . $test[1];
 
                 return $result;
             }
@@ -130,14 +152,14 @@ class NginxSync extends Component
             return $result;
         }
 
-        [$reloaded, $output] = $this->run($reloadCmd);
-        $result['success'] = $reloaded;
+        $reload = $this->run($reloadCmd);
+        $result['success'] = $reload[0];
 
-        if (!$reloaded) {
-            $result['errors'][] = 'nginx reload failed: ' . $output;
+        if (!$reload[0]) {
+            $result['errors'][] = 'nginx reload failed: ' . $reload[1];
         }
 
-        $this->logger->event($reloaded ? 'SYNC_OK' : 'SYNC_ERROR', 'nginx reload: ' . $output);
+        $this->logger->event($reload[0] ? 'SYNC_OK' : 'SYNC_ERROR', 'nginx reload: ' . $reload[1]);
 
         return $result;
     }
@@ -148,19 +170,23 @@ class NginxSync extends Component
      *
      * @return array{executed: bool, success: bool, written: string[], errors: string[], snippet: string}
      */
-    public function syncFiles(): array
+    public function syncFiles()
     {
         return $this->sync(false);
     }
 
     /**
      * Пишет файл, создавая директорию при необходимости.
+     *
+     * @param string $path
+     * @param string $content
+     * @return bool
      */
-    protected function writeFile(string $path, string $content): bool
+    protected function writeFile($path, $content)
     {
         $dir = dirname($path);
 
-        if (!is_dir($dir) && !@mkdir($dir, 0o755, true) && !is_dir($dir)) {
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             return false;
         }
 
@@ -173,12 +199,13 @@ class NginxSync extends Component
      * Команда разбивается на аргументы простым парсером: sudo в ней быть
      * не должно — права выдаются через sudoers-правило на конкретный бинарь.
      *
+     * @param string $command
      * @return array{0: bool, 1: string}
      */
-    protected function run(string $command): array
+    protected function run($command)
     {
-        $parts = preg_split('/\s+/', trim($command)) ?: [];
-        if ($parts === [] || $parts[0] === '') {
+        $parts = preg_split('/\s+/', trim($command));
+        if ($parts === false || $parts === [] || $parts[0] === '') {
             return [false, 'empty command'];
         }
 
@@ -190,7 +217,7 @@ class NginxSync extends Component
             $output = trim($process->getOutput() . "\n" . $process->getErrorOutput());
 
             return [$process->isSuccessful(), $output];
-        } catch (\Throwable $e) {
+        } catch (\Exception $e) {
             return [false, $e->getMessage()];
         }
     }
@@ -201,8 +228,10 @@ class NginxSync extends Component
      * Reload nginx из web-запроса недопустим: либо PHP-FPM работает от
      * пользователя с правом управлять nginx (плохо), либо нужен sudo
      * (ещё хуже). Поэтому exec разрешён только в консольном приложении.
+     *
+     * @return bool
      */
-    public static function execAllowedInCurrentApp(): bool
+    public static function execAllowedInCurrentApp()
     {
         return Yii::$app !== null && Yii::$app->getRequest()->getIsConsoleRequest();
     }

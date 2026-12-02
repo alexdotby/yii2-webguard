@@ -1,19 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Guard;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\BotVerifier;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\BotMatcher;
-use acme\webguard\Support\Csv;
-
 /**
  * Обнаружение поддельных поисковых роботов.
  *
@@ -29,37 +15,69 @@ use acme\webguard\Support\Csv;
  *
  * @package acme\webguard\Guard
  */
+
+namespace acme\webguard\Guard;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Service\Blocker;
+use acme\webguard\Service\BotCache;
+use acme\webguard\Service\BotVerifier;
+use acme\webguard\Service\CaptchaService;
+use acme\webguard\Service\Logger;
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\BotMatcher;
+use acme\webguard\Support\Csv;
+
 class BotdetectGuard extends BaseGuard
 {
+    /** @var BotVerifier */
+    private $verifier;
+
+    /** @var BotCache */
+    private $cache;
+
+    /**
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param Blocker             $blocker
+     * @param BotVerifier         $verifier
+     * @param BotCache            $cache
+     * @param CaptchaService|null $captcha
+     * @param array               $config
+     */
     public function __construct(
         Settings $settings,
         Logger $logger,
         Blocker $blocker,
-        private readonly BotVerifier $verifier,
-        private readonly BotCache $cache,
-        ?CaptchaService $captcha = null,
-        array $config = [],
+        BotVerifier $verifier,
+        BotCache $cache,
+        CaptchaService $captcha = null,
+        array $config = []
     ) {
+        $this->verifier = $verifier;
+        $this->cache    = $cache;
+
         parent::__construct($settings, $logger, $blocker, $captcha, $config);
     }
 
     /**
      * Проверяет, не маскируется ли посетитель под поискового робота.
      *
+     * @param RequestContext $ctx
      * @return bool всегда false: блокировка не возвращает управление
      */
-    public function check(RequestContext $ctx): bool
+    public function check(RequestContext $ctx)
     {
         if (!$this->settings->bool('botdetect_enabled')) {
             return false;
         }
 
-        if ($ctx->userAgent === '') {
+        if ($ctx->getUserAgent() === '') {
             return false;
         }
 
         $knownBots  = Csv::knownBots($this->settings->string('botdetect_known_bots', ''));
-        $matchedBot = BotMatcher::detectBot($ctx->userAgent, $knownBots);
+        $matchedBot = BotMatcher::detectBot($ctx->getUserAgent(), $knownBots);
 
         if ($matchedBot === null) {
             return false; // не робот — пропускаем
@@ -70,7 +88,7 @@ class BotdetectGuard extends BaseGuard
             return false;
         }
 
-        if ($ctx->ip === '') {
+        if ($ctx->getIp() === '') {
             return false;
         }
 
@@ -80,10 +98,10 @@ class BotdetectGuard extends BaseGuard
 
         // Страны-исключения: блокировка фейк-ботов для них не действует.
         $bypassCountries = RequestContext::countries($this->settings->string('botdetect_country_bypass', ''));
-        if ($bypassCountries !== [] && in_array(strtoupper($ctx->country), $bypassCountries, true)) {
+        if ($bypassCountries !== [] && in_array(strtoupper($ctx->getCountry()), $bypassCountries, true)) {
             $this->logger->event(
                 'FAKEBOT_BYPASS_COUNTRY',
-                'Fake bot ' . $matchedBot . ' from ' . $ctx->country . ' — allowed by country bypass'
+                'Fake bot ' . $matchedBot . ' from ' . $ctx->getCountry() . ' — allowed by country bypass'
             );
 
             return false;
@@ -97,12 +115,14 @@ class BotdetectGuard extends BaseGuard
     /**
      * Двухэтапная проверка IP бота с кэшированием результата.
      *
-     * @param string[] $allowedDomains
+     * @param RequestContext $ctx
+     * @param string         $botName
+     * @param string[]       $allowedDomains
      * @return bool true — бот легитимен
      */
-    protected function verifyBotIp(RequestContext $ctx, string $botName, array $allowedDomains): bool
+    protected function verifyBotIp(RequestContext $ctx, $botName, array $allowedDomains)
     {
-        $state = $this->cache->get($ctx->ip, $botName);
+        $state = $this->cache->get($ctx->getIp(), $botName);
 
         if ($state !== null) {
             // STATE_FAKE — подтверждённый фейк в рамках TTL, остальные — пропуск.
@@ -110,19 +130,19 @@ class BotdetectGuard extends BaseGuard
         }
 
         // Этап 1: Reverse DNS + Forward DNS.
-        if ($this->verifier->dnsVerify($ctx->ip, $allowedDomains)) {
-            $this->cache->set($ctx->ip, $botName, BotCache::STATE_VALID);
+        if ($this->verifier->dnsVerify($ctx->getIp(), $allowedDomains)) {
+            $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_VALID);
 
             return true;
         }
 
         // Этап 2: WHOIS-фолбэк.
         if ($this->settings->bool('botdetect_whois_fallback', true)) {
-            $result = $this->verifier->whoisVerify($ctx->ip, $allowedDomains);
+            $result = $this->verifier->whoisVerify($ctx->getIp(), $allowedDomains);
 
             if ($result === true) {
                 $this->logger->event('BOT_WHOIS_OK', 'Bot passed WHOIS fallback: ' . $botName);
-                $this->cache->set($ctx->ip, $botName, BotCache::STATE_VALID);
+                $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_VALID);
 
                 return true;
             }
@@ -131,16 +151,16 @@ class BotdetectGuard extends BaseGuard
                 // WHOIS недоступен — пропускаем с коротким TTL.
                 $this->logger->event(
                     'BOT_WHOIS_EMPTY',
-                    'WHOIS unavailable for ' . $botName . ' IP: ' . $ctx->ip . ' — allowed (cached 60s)'
+                    'WHOIS unavailable for ' . $botName . ' IP: ' . $ctx->getIp() . ' — allowed (cached 60s)'
                 );
-                $this->cache->set($ctx->ip, $botName, BotCache::STATE_UNKNOWN);
+                $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_UNKNOWN);
 
                 return true;
             }
         }
 
         // Обе проверки провалены — фейк.
-        $this->cache->set($ctx->ip, $botName, BotCache::STATE_FAKE);
+        $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_FAKE);
 
         return false;
     }

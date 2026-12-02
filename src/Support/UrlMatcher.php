@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Сопоставление URL с масками из белого/чёрного списка.
  *
@@ -15,13 +11,17 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class UrlMatcher
 {
     /**
      * @param string $url     URI запроса (например '/catalog/item?utm_source=x')
      * @param string $pattern Шаблон-маска: /wp-login.php, /catalog/*, *?option=com_users*
+     * @return bool
      */
-    public static function match(string $url, string $pattern): bool
+    public static function match($url, $pattern)
     {
         $url     = trim($url);
         $pattern = trim($pattern);
@@ -30,7 +30,7 @@ final class UrlMatcher
             return false;
         }
 
-        if (!str_contains($pattern, '*')) {
+        if (strpos($pattern, '*') === false) {
             return stripos($url, $pattern) !== false;
         }
 
@@ -40,9 +40,11 @@ final class UrlMatcher
     /**
      * Проверяет URL по списку масок.
      *
+     * @param string   $url
      * @param string[] $patterns
+     * @return bool
      */
-    public static function matchAny(string $url, array $patterns): bool
+    public static function matchAny($url, array $patterns)
     {
         foreach ($patterns as $pattern) {
             if (self::match($url, (string) $pattern)) {
@@ -57,8 +59,10 @@ final class UrlMatcher
      * Превращает маску с '*' в тело регулярного выражения (без якорей).
      *
      * @internal используется также NginxConfigBuilder для согласованной генерации
+     * @param string $pattern
+     * @return string
      */
-    public static function maskToRegex(string $pattern): string
+    public static function maskToRegex($pattern)
     {
         return str_replace('\*', '.*', preg_quote($pattern, '/'));
     }
@@ -68,8 +72,11 @@ final class UrlMatcher
      *
      * Nginx использует PCRE, поэтому экранируются все спецсимволы,
      * кроме звёздочки, которая становится квантификатором.
+     *
+     * @param string $pattern
+     * @return string
      */
-    public static function maskToNginxRegex(string $pattern): string
+    public static function maskToNginxRegex($pattern)
     {
         $placeholder = "\x00WILDCARD\x00";
 
@@ -83,9 +90,12 @@ final class UrlMatcher
 
     /**
      * Проверяет, содержит ли маска wildcard.
+     *
+     * @param string $pattern
+     * @return bool
      */
-    public static function hasWildcard(string $pattern): bool
+    public static function hasWildcard($pattern)
     {
-        return str_contains($pattern, '*');
+        return strpos($pattern, '*') !== false;
     }
 }

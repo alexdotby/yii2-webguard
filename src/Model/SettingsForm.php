@@ -1,14 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Model;
-
-use acme\webguard\Guard\GeoblockGuard;
-use acme\webguard\Support\Ip;
-use acme\webguard\Support\Tracking;
-use yii\base\Model;
-
 /**
  * Форма настроек WebGuard.
  *
@@ -17,96 +8,106 @@ use yii\base\Model;
  * рассинхрона XML ↔ код в плагине возникали расхождения дефолтов
  * (whitelist_enabled=0 в XML против 1 в коде).
  *
+ * В PHP 7.1 нет типизированных свойств, поэтому типы описываются в rules().
+ *
  * @package acme\webguard\Model
  */
+
+namespace acme\webguard\Model;
+
+use acme\webguard\Guard\GeoblockGuard;
+use acme\webguard\Support\Ip;
+use yii\base\Model;
+
 class SettingsForm extends Model
 {
     // Общие
-    public int|string|null $cache_ttl = 86400;
-    public string $block_page_template = '';
-    public int|string|null $block_http_status = 403;
+    public $cache_ttl = 86400;
+    public $block_page_template = '';
+    public $block_http_status = 403;
 
     // Гео
-    public int|string|null $geoblock_enabled = 0;
-    public string $geoblock_mode = 'blacklist';
-    public string $geoblock_preset = '';
-    public string $geoblock_countries = '';
-    public string $geoblock_header_key = 'X-Geoip-Country-Code';
-    public string $geoblock_missing_action = 'allow';
+    public $geoblock_enabled = 0;
+    public $geoblock_mode = 'blacklist';
+    public $geoblock_preset = '';
+    public $geoblock_countries = '';
+    public $geoblock_header_key = 'X-Geoip-Country-Code';
+    public $geoblock_missing_action = 'allow';
 
     // Белый список
-    public int|string|null $whitelist_enabled = 0;
-    public int|string|null $whitelist_log = 1;
-    public int|string|null $wl_utm_enabled = 1;
-    public string $wl_utm_mode = 'any';
-    public string $wl_utm_sources = '';
-    public int|string|null $wl_utm_case_sensitive = 0;
-    public int|string|null $wl_utm_cookie_ttl = 2592000;
-    public int|string|null $wl_utm_cookie_secure = 1;
-    public int|string|null $wl_utm_detect_gclid = 1;
-    public int|string|null $wl_utm_detect_yclid = 1;
-    public int|string|null $wl_utm_detect_fbclid = 1;
-    public int|string|null $wl_utm_detect_other = 1;
-    public int|string|null $wl_ip_enabled = 0;
-    public string $wl_ip_list = '';
-    public int|string|null $wl_ref_enabled = 0;
-    public string $wl_ref_domains = '';
-    public int|string|null $wl_url_enabled = 0;
-    public string $wl_url_list = '';
+    public $whitelist_enabled = 0;
+    public $whitelist_log = 1;
+    public $wl_utm_enabled = 1;
+    public $wl_utm_mode = 'any';
+    public $wl_utm_sources = '';
+    public $wl_utm_case_sensitive = 0;
+    public $wl_utm_cookie_ttl = 2592000;
+    public $wl_utm_cookie_secure = 1;
+    public $wl_utm_detect_gclid = 1;
+    public $wl_utm_detect_yclid = 1;
+    public $wl_utm_detect_fbclid = 1;
+    public $wl_utm_detect_other = 1;
+    public $wl_ip_enabled = 0;
+    public $wl_ip_list = '';
+    public $wl_ref_enabled = 0;
+    public $wl_ref_domains = '';
+    public $wl_url_enabled = 0;
+    public $wl_url_list = '';
 
     // Чёрный список
-    public int|string|null $blacklist_enabled = 0;
-    public int|string|null $bl_ip_enabled = 0;
-    public string $bl_ip_list = '';
-    public int|string|null $bl_url_enabled = 0;
-    public string $bl_url_list = '';
+    public $blacklist_enabled = 0;
+    public $bl_ip_enabled = 0;
+    public $bl_ip_list = '';
+    public $bl_url_enabled = 0;
+    public $bl_url_list = '';
 
     // Капча
-    public int|string|null $captcha_enabled = 0;
-    public string $captcha_server_key = '';
-    public string $captcha_client_key = '';
-    public string $captcha_lang = 'ru';
-    public int|string|null $captcha_invisible = 0;
-    public int|string|null $captcha_verify_timeout = 5;
+    public $captcha_enabled = 0;
+    public $captcha_server_key = '';
+    public $captcha_client_key = '';
+    public $captcha_lang = 'ru';
+    public $captcha_invisible = 0;
+    public $captcha_verify_timeout = 5;
 
     // Боты
-    public int|string|null $botdetect_enabled = 0;
-    public int|string|null $botdetect_dns_verify = 1;
-    public int|string|null $botdetect_whois_fallback = 1;
-    public string $botdetect_known_bots = '';
-    public string $botdetect_country_bypass = '';
+    public $botdetect_enabled = 0;
+    public $botdetect_dns_verify = 1;
+    public $botdetect_whois_fallback = 1;
+    public $botdetect_known_bots = '';
+    public $botdetect_country_bypass = '';
 
     // Логирование
-    public int|string|null $logger_enabled = 1;
-    public int|string|null $logger_db_ttl = 30;
-    public int|string|null $logger_log_geoblock = 1;
-    public int|string|null $logger_log_fakebot = 1;
-    public int|string|null $logger_log_whitelist = 1;
-    public int|string|null $logger_log_blacklist = 1;
-    public int|string|null $logger_log_info = 0;
-    public int|string|null $logger_skip_static = 1;
-    public string $logger_static_ext = '';
+    public $logger_enabled = 1;
+    public $logger_db_ttl = 30;
+    public $logger_log_geoblock = 1;
+    public $logger_log_fakebot = 1;
+    public $logger_log_whitelist = 1;
+    public $logger_log_blacklist = 1;
+    public $logger_log_info = 0;
+    public $logger_skip_static = 1;
+    public $logger_static_ext = '';
 
     // Синхронизация nginx
-    public int|string|null $geoblock_sync_server = 0;
-    public string $geoblock_sync_conf_path = '';
-    public string $geoblock_sync_maps_path = '';
-    public string $geoblock_sync_test_cmd = 'nginx -t';
-    public string $geoblock_sync_reload_cmd = 'nginx -s reload';
-    public int|string|null $geoblock_sync_bypass = 1;
-    public int|string|null $geoblock_sync_bots = 1;
-    public int|string|null $geoblock_sync_block_page = 1;
-    public int|string|null $geoblock_sync_log_blocks = 1;
-    public string $geoblock_sync_log_path = '';
-    public int|string|null $geoblock_sync_log_skip_static = 1;
-    public int|string|null $geoblock_sync_show_hint = 1;
+    public $geoblock_sync_server = 0;
+    public $geoblock_sync_conf_path = '';
+    public $geoblock_sync_maps_path = '';
+    public $geoblock_sync_test_cmd = 'nginx -t';
+    public $geoblock_sync_reload_cmd = 'nginx -s reload';
+    public $geoblock_sync_bypass = 1;
+    public $geoblock_sync_bots = 1;
+    public $geoblock_sync_block_page = 1;
+    public $geoblock_sync_log_blocks = 1;
+    public $geoblock_sync_log_path = '';
+    public $geoblock_sync_log_skip_static = 1;
+    public $geoblock_sync_show_hint = 1;
 
-    public string $geoip_var = '$geoip2_data_country_code';
+    public $geoip_var = '$geoip2_data_country_code';
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function rules(): array
+    public function rules()
     {
         return [
             // Числовые параметры
@@ -160,14 +161,18 @@ class SettingsForm extends Model
 
             // Ключи капчи обязательны при включённой капче
             [['captcha_server_key', 'captcha_client_key'], 'required',
-                'when' => static fn(self $model): bool => (bool) (int) $model->captcha_enabled,
+                'when' => function (SettingsForm $model) {
+                    return (bool) (int) $model->captcha_enabled;
+                },
                 'whenClient' => 'function(){return $("#settingsform-captcha_enabled").val()==="1";}',
                 'message' => 'При включённой SmartCaptcha нужно указать оба ключа.',
             ],
 
             // Пути синхронизации обязательны при включённой синхронизации
             [['geoblock_sync_conf_path', 'geoblock_sync_maps_path'], 'required',
-                'when' => static fn(self $model): bool => (bool) (int) $model->geoblock_sync_server,
+                'when' => function (SettingsForm $model) {
+                    return (bool) (int) $model->geoblock_sync_server;
+                },
                 'message' => 'Укажите пути к конфигам nginx.',
             ],
         ];
@@ -175,18 +180,30 @@ class SettingsForm extends Model
 
     /**
      * Проверяет, что каждая непустая строка списка — валидный IP или CIDR.
+     *
+     * @param string $attribute
+     * @return void
      */
-    public function validateIpList(string $attribute): void
+    public function validateIpList($attribute)
     {
-        foreach (preg_split('/\r\n|\r|\n/', (string) $this->$attribute) ?: [] as $line) {
+        $value = $this->$attribute;
+        $split = preg_split('/\r\n|\r|\n/', (string) $value);
+        if ($split === false) {
+            return;
+        }
+
+        foreach ($split as $line) {
             $line = trim($line);
             if ($line === '') {
                 continue;
             }
 
             $ip = $line;
-            if (str_contains($line, '/')) {
-                [$ip, $mask] = explode('/', $line, 2);
+            if (strpos($line, '/') !== false) {
+                $parts = explode('/', $line, 2);
+                $ip    = $parts[0];
+                $mask  = $parts[1];
+
                 if (!ctype_digit($mask) || (int) $mask < 0 || (int) $mask > 128) {
                     $this->addError($attribute, 'Некорректная маска подсети: ' . $line);
 
@@ -204,23 +221,32 @@ class SettingsForm extends Model
 
     /**
      * Проверяет формат списка известных ботов.
+     *
+     * @param string $attribute
+     * @return void
      */
-    public function validateKnownBots(string $attribute): void
+    public function validateKnownBots($attribute)
     {
-        foreach (preg_split('/\r\n|\r|\n/', (string) $this->$attribute) ?: [] as $line) {
+        $value = $this->$attribute;
+        $split = preg_split('/\r\n|\r|\n/', (string) $value);
+        if ($split === false) {
+            return;
+        }
+
+        foreach ($split as $line) {
             $line = trim($line);
             if ($line === '') {
                 continue;
             }
 
-            if (!str_contains($line, ':')) {
+            if (strpos($line, ':') === false) {
                 $this->addError($attribute, 'Ожидается формат «ИмяБота:домен1,домен2»: ' . $line);
 
                 return;
             }
 
-            [$name, $domains] = explode(':', $line, 2);
-            if (trim($name) === '' || trim($domains) === '') {
+            $parts = explode(':', $line, 2);
+            if (trim($parts[0]) === '' || trim($parts[1]) === '') {
                 $this->addError($attribute, 'Пустое имя бота или пустой список доменов: ' . $line);
 
                 return;
@@ -230,8 +256,9 @@ class SettingsForm extends Model
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function attributeLabels(): array
+    public function attributeLabels()
     {
         return [
             'cache_ttl' => 'Время жизни кэша (сек)',
@@ -300,8 +327,9 @@ class SettingsForm extends Model
 
     /**
      * {@inheritdoc}
+     * @return string
      */
-    public function formName(): string
+    public function formName()
     {
         return 'SettingsForm';
     }

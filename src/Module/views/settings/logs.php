@@ -40,12 +40,16 @@ $this->params['breadcrumbs'][] = $this->title;
             [
                 'attribute' => 'url',
                 'label' => 'URL',
-                'value' => static fn($model): string => mb_strimwidth((string) $model->url, 0, 120, '…'),
+                'value' => function ($model) {
+                    return mb_strimwidth((string) $model->url, 0, 120, '…');
+                },
             ],
             [
                 'attribute' => 'user_agent',
                 'label' => 'User-Agent',
-                'value' => static fn($model): string => mb_strimwidth((string) $model->user_agent, 0, 60, '…'),
+                'value' => function ($model) {
+                    return mb_strimwidth((string) $model->user_agent, 0, 60, '…');
+                },
             ],
         ],
     ]) ?>

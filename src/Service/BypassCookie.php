@@ -1,14 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use acme\webguard\Support\Tracking;
-use Yii;
-use yii\base\Component;
-use yii\web\Cookie;
-
 /**
  * Установка долгоживущей куки _bypass.
  *
@@ -22,30 +13,41 @@ use yii\web\Cookie;
  *
  * @package acme\webguard\Service
  */
+
+namespace acme\webguard\Service;
+
+use acme\webguard\Support\Tracking;
+use Yii;
+use yii\base\Component;
+use yii\web\Cookie;
+
 class BypassCookie extends Component
 {
     /** @var string Имя куки */
-    public string $name = Tracking::BYPASS_COOKIE;
+    public $name = Tracking::BYPASS_COOKIE;
 
     /** @var int Время жизни в секундах */
-    public int $ttl = 2592000; // 30 дней
+    public $ttl = 2592000; // 30 дней
 
     /** @var bool Ставить Secure только при HTTPS */
-    public bool $secureOnly = true;
+    public $secureOnly = true;
 
     /** @var string SameSite-политика. Lax обязателен: с Strict кука не отправится при внешнем переходе */
-    public string $sameSite = Cookie::SAME_SITE_LAX;
+    public $sameSite = Cookie::SAME_SITE_LAX;
 
     /** @var string Путь */
-    public string $path = '/';
+    public $path = '/';
 
     /** @var bool HttpOnly (кука не нужна JS — так безопаснее) */
-    public bool $httpOnly = true;
+    public $httpOnly = true;
 
     /**
      * Настраивает куку из Settings.
+     *
+     * @param Settings $settings
+     * @return void
      */
-    public function configureFrom(Settings $settings): void
+    public function configureFrom(Settings $settings)
     {
         $this->ttl        = $settings->int('wl_utm_cookie_ttl', 2592000);
         $this->secureOnly = $settings->bool('wl_utm_cookie_secure', true);
@@ -56,8 +58,10 @@ class BypassCookie extends Component
      *
      * Повторный вызов в рамках одного запроса безопасен: Yii перезапишет
      * коллекцию по имени.
+     *
+     * @return void
      */
-    public function set(): void
+    public function set()
     {
         $secure = $this->secureOnly ? $this->isHttps() : false;
 
@@ -77,8 +81,10 @@ class BypassCookie extends Component
      *
      * Учитывает прокси-заголовки через Request::getIsSecureConnection(),
      * если в приложении настроены trustedHosts/secureHeaders.
+     *
+     * @return bool
      */
-    public function isHttps(): bool
+    public function isHttps()
     {
         $request = Yii::$app->getRequest();
 

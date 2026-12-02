@@ -1,16 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Console;
-
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Nginx\NginxSync;
-use Yii;
-use yii\console\Controller;
-use yii\console\ExitCode;
-use yii\helpers\Console;
-
 /**
  * Синхронизация правил WebGuard с nginx.
  *
@@ -25,29 +14,42 @@ use yii\helpers\Console;
  *
  * @package acme\webguard\Console
  */
+
+namespace acme\webguard\Console;
+
+use acme\webguard\Service\Nginx\NginxConfigBuilder;
+use acme\webguard\Service\Nginx\NginxSync;
+use Yii;
+use yii\console\Controller;
+use yii\console\ExitCode;
+use yii\helpers\Console;
+
 class SyncNginxController extends Controller
 {
     /** @var bool Только записать файлы, без nginx -t и reload */
-    public bool $filesOnly = false;
+    public $filesOnly = false;
 
     /** @var bool Показать содержимое конфигов и выйти, ничего не записывая */
-    public bool $dryRun = false;
+    public $dryRun = false;
 
     /** @var bool Вывести сниппет include-директив */
-    public bool $snippet = false;
+    public $snippet = false;
 
     /**
      * {@inheritdoc}
+     * @param string $actionID
+     * @return string[]
      */
-    public function options($actionID): array
+    public function options($actionID)
     {
         return array_merge(parent::options($actionID), ['filesOnly', 'dryRun', 'snippet']);
     }
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function optionAliases(): array
+    public function optionAliases()
     {
         return array_merge(parent::optionAliases(), [
             'f' => 'filesOnly',
@@ -58,10 +60,12 @@ class SyncNginxController extends Controller
 
     /**
      * Основное действие.
+     *
+     * @return int
      */
-    public function actionIndex(): int
+    public function actionIndex()
     {
-        $builder = Yii::$container->get(\acme\webguard\Service\Nginx\NginxConfigBuilder::class);
+        $builder = Yii::$container->get(NginxConfigBuilder::class);
 
         if ($this->dryRun) {
             $this->stdout("=== maps config ===\n", Console::FG_YELLOW);
@@ -72,7 +76,6 @@ class SyncNginxController extends Controller
             return ExitCode::OK;
         }
 
-        /** @var NginxSync $sync */
         $sync = Yii::$container->get(NginxSync::class);
 
         $allowExec = !$this->filesOnly && NginxSync::execAllowedInCurrentApp();
@@ -113,10 +116,12 @@ class SyncNginxController extends Controller
 
     /**
      * Показывает сниппет include-директив, ничего не записывая.
+     *
+     * @return int
      */
-    public function actionSnippet(): int
+    public function actionSnippet()
     {
-        $builder = Yii::$container->get(\acme\webguard\Service\Nginx\NginxConfigBuilder::class);
+        $builder = Yii::$container->get(NginxConfigBuilder::class);
         $this->stdout($builder->manualSnippet() . "\n");
 
         return ExitCode::OK;

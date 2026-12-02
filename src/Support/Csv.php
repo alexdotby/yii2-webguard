@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Разбор строк настроек в массивы.
  *
@@ -12,14 +8,18 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class Csv
 {
     /**
      * Разбирает CSV-строку в массив непустых значений (пробелы обрезаются).
      *
+     * @param string|null $raw
      * @return string[]
      */
-    public static function parse(?string $raw): array
+    public static function parse($raw)
     {
         if ($raw === null || trim($raw) === '') {
             return [];
@@ -27,7 +27,9 @@ final class Csv
 
         return array_values(array_filter(
             array_map('trim', explode(',', $raw)),
-            static fn(string $v): bool => $v !== ''
+            function ($value) {
+                return $value !== '';
+            }
         ));
     }
 
@@ -36,19 +38,25 @@ final class Csv
      *
      * Поддерживает и \r\n, и \n (в Joomla-конфиге значения хранились с \n).
      *
+     * @param string|null $raw
      * @return string[]
      */
-    public static function multiline(?string $raw): array
+    public static function multiline($raw)
     {
         if ($raw === null || trim($raw) === '') {
             return [];
         }
 
-        $lines = preg_split('/\r\n|\r|\n/', $raw) ?: [];
+        $lines = preg_split('/\r\n|\r|\n/', $raw);
+        if ($lines === false) {
+            return [];
+        }
 
         return array_values(array_filter(
             array_map('trim', $lines),
-            static fn(string $v): bool => $v !== ''
+            function ($value) {
+                return $value !== '';
+            }
         ));
     }
 
@@ -61,9 +69,10 @@ final class Csv
      *
      * Строки без ':' или с пустым именем/доменами игнорируются.
      *
+     * @param string|null $raw
      * @return array<string, string[]> [имя_бота => [домен, ...]]
      */
-    public static function knownBots(?string $raw): array
+    public static function knownBots($raw)
     {
         $bots = [];
 
@@ -89,16 +98,17 @@ final class Csv
     /**
      * Разбирает строку с расширениями статики и нормализует их для nginx/regex.
      *
-     * @param string[] $fallback Значения, если список пуст
+     * @param string|null $raw
+     * @param string[]    $fallback Значения, если список пуст
      * @return string[]
      */
-    public static function staticExtensions(?string $raw, array $fallback = ['css', 'js', 'png', 'jpg', 'jpeg', 'gif']): array
+    public static function staticExtensions($raw, array $fallback = ['css', 'js', 'png', 'jpg', 'jpeg', 'gif'])
     {
         $safe = [];
 
         foreach (self::parse($raw) as $ext) {
-            $ext = preg_replace('/[^a-z0-9]/', '', strtolower($ext)) ?? '';
-            if ($ext !== '') {
+            $ext = preg_replace('/[^a-z0-9]/', '', strtolower($ext));
+            if ($ext !== '' && $ext !== null) {
                 $safe[] = $ext;
             }
         }

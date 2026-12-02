@@ -1,12 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use Yii;
-use yii\caching\TagDependency;
-
 /**
  * Кэш результатов проверок ботов (DNS/WHOIS).
  *
@@ -21,37 +14,48 @@ use yii\caching\TagDependency;
  *
  * @package acme\webguard\Service
  */
-class BotCache extends \yii\base\Component
+
+namespace acme\webguard\Service;
+
+use Yii;
+use yii\base\Component;
+use yii\caching\TagDependency;
+
+class BotCache extends Component
 {
-    public const CACHE_TAG = 'webguard.bots';
+    const CACHE_TAG = 'webguard.bots';
+
+    /** @var int Состояние: бот подтверждён */
+    const STATE_VALID = 1;
+
+    /** @var int Состояние: подтверждённый фейк */
+    const STATE_FAKE = 0;
+
+    /** @var int Состояние: WHOIS недоступен */
+    const STATE_UNKNOWN = 2;
 
     /** @var string Префикс ключа — сохранён от Joomla-версии для читаемости */
-    public string $prefix = 'webguard:bot:';
+    public $prefix = 'webguard:bot:';
 
     /** @var int TTL успешной проверки в секундах */
-    public int $ttl = 86400;
+    public $ttl = 86400;
 
     /** @var int TTL отрицательного ответа */
-    public int $negativeTtl = 300;
+    public $negativeTtl = 300;
 
     /** @var int TTL ответа «WHOIS недоступен» */
-    public int $unknownTtl = 60;
-
-    /**
-     * Состояния проверки.
-     */
-    public const STATE_VALID   = 1;
-    public const STATE_FAKE    = 0;
-    public const STATE_UNKNOWN = 2;
+    public $unknownTtl = 60;
 
     /**
      * Читает состояние проверки бота.
      *
+     * @param string $ip
+     * @param string $botName
      * @return int|null Одна из констант STATE_* либо null, если в кэше нет
      */
-    public function get(string $ip, string $botName): ?int
+    public function get($ip, $botName)
     {
-        $cache = Yii::$app?->getCache();
+        $cache = Yii::$app !== null ? Yii::$app->getCache() : null;
         if ($cache === null) {
             return null; // без кэша проверка выполняется каждый раз
         }
@@ -69,10 +73,15 @@ class BotCache extends \yii\base\Component
 
     /**
      * Записывает состояние проверки бота с TTL, зависящим от состояния.
+     *
+     * @param string $ip
+     * @param string $botName
+     * @param int    $state
+     * @return void
      */
-    public function set(string $ip, string $botName, int $state): void
+    public function set($ip, $botName, $state)
     {
-        $cache = Yii::$app?->getCache();
+        $cache = Yii::$app !== null ? Yii::$app->getCache() : null;
         if ($cache === null) {
             return;
         }
@@ -87,18 +96,27 @@ class BotCache extends \yii\base\Component
 
     /**
      * Удаляет запись о боте.
+     *
+     * @param string $ip
+     * @param string $botName
+     * @return void
      */
-    public function delete(string $ip, string $botName): void
+    public function delete($ip, $botName)
     {
-        Yii::$app?->getCache()?->delete($this->key($ip, $botName));
+        $cache = Yii::$app !== null ? Yii::$app->getCache() : null;
+        if ($cache !== null) {
+            $cache->delete($this->key($ip, $botName));
+        }
     }
 
     /**
      * Сбрасывает весь кэш проверок ботов.
+     *
+     * @return void
      */
-    public function flush(): void
+    public function flush()
     {
-        $cache = Yii::$app?->getCache();
+        $cache = Yii::$app !== null ? Yii::$app->getCache() : null;
         if ($cache === null) {
             return;
         }
@@ -108,20 +126,31 @@ class BotCache extends \yii\base\Component
 
     /**
      * TTL по состоянию проверки.
+     *
+     * @param int $state
+     * @return int
      */
-    public function ttlFor(int $state): int
+    public function ttlFor($state)
     {
-        return match ($state) {
-            self::STATE_FAKE    => $this->negativeTtl,
-            self::STATE_UNKNOWN => $this->unknownTtl,
-            default             => $this->ttl,
-        };
+        if ($state === self::STATE_FAKE) {
+            return $this->negativeTtl;
+        }
+
+        if ($state === self::STATE_UNKNOWN) {
+            return $this->unknownTtl;
+        }
+
+        return $this->ttl;
     }
 
     /**
      * Ключ кэша для пары IP + имя бота.
+     *
+     * @param string $ip
+     * @param string $botName
+     * @return string
      */
-    protected function key(string $ip, string $botName): string
+    protected function key($ip, $botName)
     {
         return $this->prefix . md5($ip . '|' . $botName);
     }

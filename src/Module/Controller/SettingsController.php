@@ -1,21 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Module\Controller;
-
-use acme\webguard\Model\SettingsForm;
-use acme\webguard\Model\WebguardLog;
-use acme\webguard\Module\WebguardAdminModule;
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Nginx\NginxSync;
-use acme\webguard\Service\Settings;
-use Yii;
-use yii\data\ActiveDataProvider;
-use yii\web\Controller;
-use yii\web\ForbiddenHttpException;
-use yii\web\Response;
-
 /**
  * Контроллер админки WebGuard.
  *
@@ -31,12 +15,29 @@ use yii\web\Response;
  *
  * @package acme\webguard\Module\Controller
  */
+
+namespace acme\webguard\Module\Controller;
+
+use acme\webguard\Model\SettingsForm;
+use acme\webguard\Model\WebguardLog;
+use acme\webguard\Module\WebguardAdminModule;
+use acme\webguard\Service\Nginx\NginxConfigBuilder;
+use acme\webguard\Service\Nginx\NginxSync;
+use acme\webguard\Service\Settings;
+use Yii;
+use yii\data\ActiveDataProvider;
+use yii\web\Controller;
+use yii\web\ForbiddenHttpException;
+
 class SettingsController extends Controller
 {
     /**
      * {@inheritdoc}
+     * @param \yii\base\Action $action
+     * @return bool
+     * @throws ForbiddenHttpException
      */
-    public function beforeAction($action): bool
+    public function beforeAction($action)
     {
         if (!$this->webguardModule()->canAccess()) {
             throw new ForbiddenHttpException('Доступ к настройкам WebGuard запрещён.');
@@ -51,8 +52,11 @@ class SettingsController extends Controller
      * Свойство Controller::$module намеренно не переопределяется: в разных
      * версиях Yii2 оно объявлено то без типа, то с типом, и повторное
      * объявление с типом даёт fatal error «Type of ... must not be defined».
+     *
+     * @return WebguardAdminModule
+     * @throws ForbiddenHttpException
      */
-    protected function webguardModule(): WebguardAdminModule
+    protected function webguardModule()
     {
         $module = $this->module;
 
@@ -65,8 +69,10 @@ class SettingsController extends Controller
 
     /**
      * Форма настроек.
+     *
+     * @return string
      */
-    public function actionIndex(): string
+    public function actionIndex()
     {
         return $this->render('index', [
             'form' => $this->loadForm(),
@@ -76,8 +82,10 @@ class SettingsController extends Controller
 
     /**
      * Сохранение настроек.
+     *
+     * @return \yii\web\Response|string
      */
-    public function actionSave(): Response|string
+    public function actionSave()
     {
         $form = $this->loadForm();
 
@@ -90,14 +98,12 @@ class SettingsController extends Controller
             ]);
         }
 
-        /** @var Settings $settings */
         $settings = Yii::$container->get(Settings::class);
         $settings->save($form->getAttributes());
 
         Yii::$app->session->setFlash('success', 'Настройки WebGuard сохранены.');
 
         if ($this->webguardModule()->allowNginxSync && $settings->bool('geoblock_sync_server')) {
-            /** @var NginxSync $sync */
             $sync   = Yii::$container->get(NginxSync::class);
             $result = $sync->syncFiles();
 
@@ -120,8 +126,10 @@ class SettingsController extends Controller
 
     /**
      * Журнал событий безопасности.
+     *
+     * @return string
      */
-    public function actionLogs(): string
+    public function actionLogs()
     {
         $query = WebguardLog::find();
 
@@ -149,10 +157,11 @@ class SettingsController extends Controller
 
     /**
      * Принудительная запись конфигов nginx.
+     *
+     * @return \yii\web\Response
      */
-    public function actionSync(): Response
+    public function actionSync()
     {
-        /** @var NginxSync $sync */
         $sync   = Yii::$container->get(NginxSync::class);
         $result = $sync->syncFiles();
 
@@ -167,8 +176,10 @@ class SettingsController extends Controller
 
     /**
      * Собирает форму из сохранённых настроек.
+     *
+     * @return SettingsForm
      */
-    protected function loadForm(): SettingsForm
+    protected function loadForm()
     {
         $form   = new SettingsForm();
         $values = Yii::$container->get(Settings::class)->all();
@@ -184,8 +195,10 @@ class SettingsController extends Controller
 
     /**
      * Генератор конфигов nginx.
+     *
+     * @return NginxConfigBuilder
      */
-    protected function builder(): NginxConfigBuilder
+    protected function builder()
     {
         return Yii::$container->get(NginxConfigBuilder::class);
     }

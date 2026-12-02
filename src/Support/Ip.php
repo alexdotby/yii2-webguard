@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Проверка IP-адресов и CIDR-подсетей.
  *
@@ -13,6 +9,9 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class Ip
 {
     /**
@@ -20,8 +19,9 @@ final class Ip
      *
      * @param string $ip   IP-адрес клиента (192.168.1.1, 2001:db8::1)
      * @param string $cidr Одиночный IP или подсеть (10.0.0.0/8, 2001:db8::/32)
+     * @return bool
      */
-    public static function inCidr(string $ip, string $cidr): bool
+    public static function inCidr($ip, $cidr)
     {
         $ip   = trim($ip);
         $cidr = trim($cidr);
@@ -31,11 +31,14 @@ final class Ip
         }
 
         // Точное совпадение (без маски)
-        if (!str_contains($cidr, '/')) {
+        if (strpos($cidr, '/') === false) {
             return $ip === $cidr;
         }
 
-        [$subnet, $bits] = array_pad(explode('/', $cidr, 2), 2, '');
+        $parts  = explode('/', $cidr, 2);
+        $subnet = $parts[0];
+        $bits   = isset($parts[1]) ? $parts[1] : '';
+
         if (!ctype_digit($bits)) {
             return false;
         }
@@ -81,9 +84,11 @@ final class Ip
     /**
      * Проверяет IP по списку записей (одиночные адреса и CIDR).
      *
+     * @param string   $ip
      * @param string[] $entries
+     * @return bool
      */
-    public static function inAny(string $ip, array $entries): bool
+    public static function inAny($ip, array $entries)
     {
         foreach ($entries as $entry) {
             if (self::inCidr($ip, (string) $entry)) {
@@ -96,8 +101,11 @@ final class Ip
 
     /**
      * Проверяет, что строка — валидный IPv4/IPv6 адрес.
+     *
+     * @param string $ip
+     * @return bool
      */
-    public static function isValid(string $ip): bool
+    public static function isValid($ip)
     {
         return filter_var($ip, FILTER_VALIDATE_IP) !== false;
     }

@@ -3,8 +3,8 @@
 /**
  * Минимальные заглушки Yii-классов для автономной проверки WebGuard.
  *
- * Нужны ТОЛЬКО для smoke-прогона генератора nginx-конфига вне установленного
- * Yii2. В реальном приложении не используются.
+ * Нужны ТОЛЬКО для smoke-прогонов вне установленного Yii2.
+ * В реальном приложении не используются.
  */
 
 namespace yii\base {
@@ -26,14 +26,14 @@ namespace yii\base {
 namespace yii\caching {
     class TagDependency
     {
-        public array $tags = [];
+        public $tags = [];
 
         public function __construct(array $config = [])
         {
-            $this->tags = $config['tags'] ?? [];
+            $this->tags = isset($config['tags']) ? $config['tags'] : [];
         }
 
-        public static function invalidate($cache, $tags): void
+        public static function invalidate($cache, $tags)
         {
         }
     }
@@ -42,18 +42,18 @@ namespace yii\caching {
 namespace yii\web {
     class Cookie
     {
-        public const SAME_SITE_LAX = 'Lax';
-        public const SAME_SITE_STRICT = 'Strict';
-        public const SAME_SITE_NONE = 'None';
+        const SAME_SITE_LAX = 'Lax';
+        const SAME_SITE_STRICT = 'Strict';
+        const SAME_SITE_NONE = 'None';
 
-        public string $name = '';
-        public string $value = '';
-        public int $expire = 0;
-        public string $path = '/';
-        public string $domain = '';
-        public bool $secure = false;
-        public bool $httpOnly = true;
-        public string $sameSite = self::SAME_SITE_LAX;
+        public $name = '';
+        public $value = '';
+        public $expire = 0;
+        public $path = '/';
+        public $domain = '';
+        public $secure = false;
+        public $httpOnly = true;
+        public $sameSite = self::SAME_SITE_LAX;
 
         public function __construct(array $config = [])
         {
@@ -72,14 +72,14 @@ namespace {
     {
         public $cache = null;
 
+        public function getCache()
+        {
+            return $this->cache;
+        }
+
         public function getRequest()
         {
-            return new class {
-                public function getIsConsoleRequest(): bool
-                {
-                    return true;
-                }
-            };
+            return new StubRequest();
         }
 
         public function getDb()
@@ -88,14 +88,22 @@ namespace {
         }
     }
 
+    class StubRequest
+    {
+        public function getIsConsoleRequest()
+        {
+            return true;
+        }
+    }
+
     class Yii
     {
-        public static ?StubApp $app = null;
-        public static array $aliases = ['@webroot' => 'C:/DSH/test/web'];
+        public static $app = null;
+        public static $aliases = ['@webroot' => 'C:/DSH/test/web'];
 
-        public static function getAlias(string $alias, bool $throwException = true)
+        public static function getAlias($alias, $throwException = true)
         {
-            return self::$aliases[$alias] ?? false;
+            return isset(self::$aliases[$alias]) ? self::$aliases[$alias] : false;
         }
     }
 

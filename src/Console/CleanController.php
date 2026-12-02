@@ -1,18 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Console;
-
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use Yii;
-use yii\caching\TagDependency;
-use yii\console\Controller;
-use yii\console\ExitCode;
-use yii\helpers\Console;
-
 /**
  * Обслуживание WebGuard: очистка журнала и кэшей.
  *
@@ -28,26 +15,41 @@ use yii\helpers\Console;
  *
  * @package acme\webguard\Console
  */
+
+namespace acme\webguard\Console;
+
+use acme\webguard\Service\BotCache;
+use acme\webguard\Service\Logger;
+use acme\webguard\Service\Settings;
+use Yii;
+use yii\caching\TagDependency;
+use yii\console\Controller;
+use yii\console\ExitCode;
+use yii\helpers\Console;
+
 class CleanController extends Controller
 {
     /** @var bool Чистить только журнал */
-    public bool $logsOnly = false;
+    public $logsOnly = false;
 
     /** @var bool Чистить только кэши */
-    public bool $cacheOnly = false;
+    public $cacheOnly = false;
 
     /**
      * {@inheritdoc}
+     * @param string $actionID
+     * @return string[]
      */
-    public function options($actionID): array
+    public function options($actionID)
     {
         return array_merge(parent::options($actionID), ['logsOnly', 'cacheOnly']);
     }
 
     /**
      * {@inheritdoc}
+     * @return array
      */
-    public function optionAliases(): array
+    public function optionAliases()
     {
         return array_merge(parent::optionAliases(), [
             'l' => 'logsOnly',
@@ -57,11 +59,12 @@ class CleanController extends Controller
 
     /**
      * Очистка устаревших данных.
+     *
+     * @return int
      */
-    public function actionIndex(): int
+    public function actionIndex()
     {
         if (!$this->cacheOnly) {
-            /** @var Logger $logger */
             $logger = Yii::$container->get(Logger::class);
             $logger->dbTtl = Yii::$container->get(Settings::class)->int('logger_db_ttl', 30);
 
@@ -78,10 +81,11 @@ class CleanController extends Controller
 
     /**
      * Сбрасывает все кэши WebGuard.
+     *
+     * @return int
      */
-    public function actionFlushBotCache(): int
+    public function actionFlushBotCache()
     {
-        /** @var BotCache $cache */
         $cache = Yii::$container->get(BotCache::class);
         $cache->flush();
 
@@ -92,8 +96,10 @@ class CleanController extends Controller
 
     /**
      * Инвалидирует теги настроек и ботов.
+     *
+     * @return void
      */
-    protected function flushCaches(): void
+    protected function flushCaches()
     {
         TagDependency::invalidate(Yii::$app->cache, [Settings::CACHE_TAG, BotCache::CACHE_TAG]);
         $this->stdout("Кэши настроек и ботов сброшены.\n", Console::FG_GREEN);

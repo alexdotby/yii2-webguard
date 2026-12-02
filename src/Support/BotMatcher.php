@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Определение поисковых роботов по User-Agent.
  *
@@ -14,14 +10,19 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class BotMatcher
 {
     /**
      * Является ли User-Agent известным поисковым роботом.
      *
+     * @param string                  $userAgent
      * @param array<string, string[]> $knownBots Результат Csv::knownBots()
+     * @return bool
      */
-    public static function isSearchBot(string $userAgent, array $knownBots): bool
+    public static function isSearchBot($userAgent, array $knownBots)
     {
         return self::detectBot($userAgent, $knownBots) !== null;
     }
@@ -30,13 +31,13 @@ final class BotMatcher
      * Возвращает имя первого совпавшего бота или null.
      *
      * Совпадение — регистронезависимое вхождение имени бота в User-Agent.
-     * Порядок перебора — порядок объявления в настройке (важно: 'googlebot'
-     * не должен перехватываться раньше 'google-inspectiontool' — так как
-     * ключи уникальны, конфликта нет).
+     * Порядок перебора — порядок объявления в настройке.
      *
+     * @param string                  $userAgent
      * @param array<string, string[]> $knownBots
+     * @return string|null
      */
-    public static function detectBot(string $userAgent, array $knownBots): ?string
+    public static function detectBot($userAgent, array $knownBots)
     {
         if ($userAgent === '' || $knownBots === []) {
             return null;
@@ -54,11 +55,12 @@ final class BotMatcher
     /**
      * Разрешённые домены для конкретного бота.
      *
+     * @param string                  $botName
      * @param array<string, string[]> $knownBots
      * @return string[]
      */
-    public static function domainsOf(string $botName, array $knownBots): array
+    public static function domainsOf($botName, array $knownBots)
     {
-        return $knownBots[$botName] ?? [];
+        return isset($knownBots[$botName]) ? $knownBots[$botName] : [];
     }
 }

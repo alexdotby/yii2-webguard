@@ -6,14 +6,35 @@
 
 Расширение — порт Joomla-плагина `plg_system_advanced_webguard` (Joomla 2.5).
 Порядок проверок, семантика масок и логика обхода блокировок сохранены 1:1;
-переработана только реализация (DI, типизация, штатные механизмы Yii2).
+переработана только реализация (DI, штатные механизмы Yii2).
+
+**Целевая платформа: PHP 7.1.33.** Код намеренно не использует конструкции
+PHP 7.2+ и 8.x — см. раздел «Совместимость с PHP 7.1».
 
 ---
 
-## 1. Установка
+## 1. Требования
+
+| Компонент | Версия | Почему именно она |
+|---|---|---|
+| PHP | **7.1.33** | целевая платформа |
+| yiisoft/yii2 | `~2.0.49.4` | последняя ветка с `php >=5.4.0`; 2.0.51+ требует 7.3, 2.0.55 — 7.4 |
+| yiisoft/yii2-httpclient | `^2.0.16` | 2.0.17 требует PHP 7.4 |
+| symfony/process | `^4.4.44` | ветка 4.4 совместима с 7.1.3+; 5.x требует 7.2.5 |
+| phpunit/phpunit | `^7.5.20` (dev) | 8.x требует 7.2 |
+
+В `composer.json` задан `config.platform.php = 7.1.33`: composer подбирает
+пакеты так, как если бы установка шла на целевом PHP, даже если локально
+стоит более новый интерпретатор.
+
+---
+
+## 2. Установка
+
+Версия пакета — **1.0.0** (совпадает с версией исходного Joomla-плагина).
 
 ```bash
-composer require acme/yii2-webguard
+composer require acme/yii2-webguard:^1.0
 ```
 
 Миграции:
@@ -34,7 +55,7 @@ yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
 
 ---
 
-## 2. Подключение
+## 3. Подключение
 
 ```php
 // config/web.php
@@ -77,7 +98,7 @@ return [
 
 ---
 
-## 3. Порядок проверок
+## 4. Порядок проверок
 
 Порядок критичен: он отличает URL-блокировку от белого списка IP.
 
@@ -96,7 +117,7 @@ return [
 
 ---
 
-## 4. Выкатка
+## 5. Выкатка
 
 1. `dryRun => true`, все правила выключены — убедиться, что guard не мешает.
 2. Включить список IP/URL и `logger_*` — собрать статистику блокировок.
@@ -105,7 +126,7 @@ return [
 
 ---
 
-## 5. nginx
+## 6. nginx
 
 ```bash
 # Записать конфиги, проверить синтаксис и перезагрузить nginx
@@ -163,7 +184,7 @@ chmod 664 /etc/nginx/conf.d/webguard-blocked.auto.conf
 
 ---
 
-## 6. Обслуживание
+## 7. Обслуживание
 
 ```bash
 yii webguard/clean                 # журнал + кэши
@@ -177,7 +198,7 @@ yii webguard/flush-bot-cache       # сбросить кэш проверок б
 
 ---
 
-## 7. Структура
+## 8. Структура
 
 ```
 yii2-webguard/
@@ -186,7 +207,7 @@ yii2-webguard/
 └─ src/
    ├─ Webguard.php                  # bootstrap + конвейер проверок (аналог плагина)
    ├─ Contract/GuardInterface.php
-   ├─ Dto/RequestContext.php        # readonly-контекст вместо массива $_SERVER
+   ├─ Dto/RequestContext.php        # иммутабельный контекст вместо массива $_SERVER
    ├─ Factory/ContextFactory.php
    ├─ Guard/
    │  ├─ BaseGuard.php              # blockOrCaptcha()
@@ -238,20 +259,21 @@ guard'ы и `Blocker` — события уходили бы без IP и URL.
 
 ---
 
-## 8. Тесты
+## 9. Тесты
 
 ```bash
 composer install
 vendor/bin/phpunit --configuration tests/phpunit.xml
 ```
 
-Без composer (проверка на голом PHP):
+Без composer (проверка на голом PHP 7.1):
 
 ```bash
 php tests/manual/run-tests.php        # 28 юнит-тестов (шима PHPUnit достаточно)
 php tests/manual/smoke-priority.php   # 12 проверок приоритетов конвейера
 php tests/manual/smoke-nginx.php      # 33 проверки генератора nginx
 python tests/manual/check-imports.py  # ищет забытые use (fatal error в рантайме)
+python tests/manual/check-php71.py    # ловит синтаксис PHP 7.2+ и потерю <?php
 ```
 
 Отдельно покрыты:
@@ -265,15 +287,20 @@ python tests/manual/check-imports.py  # ищет забытые use (fatal error
   URL-чёрный список блокирует даже белый IP, кука `_bypass` пропускает всё,
   UTM и Referrer ставят куку, IP-правило — нет, гео пропускает роботов.
 
+`check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
+Именно им были найдены два дефекта: файл `config/webguard.php` без
+открывающего `<?php` (линтер молчит, а `require` возвращает `1` вместо
+массива) и запятая после закрывающего heredoc-маркера (PHP 7.3+).
+
 ---
 
-## 9. Что изменилось относительно Joomla-плагина
+## 10. Что изменилось относительно Joomla-плагина
 
 | Joomla 2.5 | Yii2 |
 |---|---|
 | `onAfterInitialise()` | `BootstrapInterface` → `EVENT_BEFORE_REQUEST` |
 | `JRegistry $params` | `Settings` (дефолты + БД + `TagDependency`) |
-| массив `$ctx` из `$_SERVER` | readonly `RequestContext` + `ContextFactory` |
+| массив `$ctx` из `$_SERVER` | `RequestContext` (иммутабельный) + `ContextFactory` |
 | `JFactory::getApplication()->isAdmin()` | `except` по pathInfo + `isConsoleRequest` |
 | колбэки + `echo` + `jexit()` | `Blocker` → `Yii::$app->response` + `Yii::$app->end()` |
 | `#__advanced_webguard_cache` | `Yii::$app->cache` + `TagDependency` |
@@ -293,7 +320,45 @@ python tests/manual/check-imports.py  # ищет забытые use (fatal error
 
 ---
 
-## 10. Подводные камни
+## 11. Совместимость с PHP 7.1
+
+Код переписан под 7.1.33: убраны все конструкции 7.2+/8.x. Что и на что заменено:
+
+| Было (PHP 8) | Стало (PHP 7.1) |
+|---|---|
+| промоушен в конструкторе (`private readonly Settings $s`) | обычные свойства + присваивание в конструкторе |
+| `readonly`-свойства | приватные поля + геттеры (`RequestContext`) |
+| `never` | `@return void` + документируемое завершение через `Yii::$app->end()` |
+| union-типы (`Response\|string`) | без объявления типа, тип в `@return` |
+| `mixed` | без объявления типа |
+| nullable-типы в свойствах (`?string $db`) | без типа, `null` как значение по умолчанию |
+| типизированные свойства (78 шт.) | без типов, типы описаны в PHPDoc |
+| `?->` (nullsafe) | явные проверки `!== null` |
+| `match` | `if` / `switch` (`BotCache::ttlFor()`, чекер) |
+| `str_contains` / `str_starts_with` / `str_ends_with` | `strpos(...) !== false` / `strpos(...) === 0` / `substr()` |
+| стрелочные функции `fn()` | обычные замыкания `function () use (...)` |
+| `??=` | явное присваивание |
+| `catch (E)` без переменной | `catch (E $e)` |
+| запятая после закрывающего heredoc-маркера | значение сначала в переменную, затем в массив |
+
+Что **можно** и используется (проверено на 7.1.33): nullable-типы параметров,
+`void`, `iterable`, `[$a, $b] = ...`, множественный `catch (A | B $e)`,
+видимость констант класса, `finally`, `Closure::fromCallable`.
+
+Три места, где 7.1 вёл себя неожиданно и это повлияло на код:
+
+1. **Запятая после закрывающего heredoc-маркера — ошибка** (PHP 7.3+).
+   Проявилось в `config/webguard.php`; теперь многострочные значения
+   присваиваются переменным до массива.
+2. **`array_merge(null, [...])` молча возвращает `null`** — из-за потерянного
+   `<?php` в конфиге тесты падали с `TypeError`, хотя `php -l` был чист.
+3. **Интерфейс без возвращаемого типа + реализация с `: bool` — допустимо**,
+   а обратное (убрать тип у наследника) — fatal error. Это определило
+   сигнатуру `GuardInterface::check()`.
+
+---
+
+## 12. Подводные камни
 
 1. **Заголовок страны подделываемый.** Guard читает `X-Geoip-Country-Code`,
    который должен ставить **только** ваш nginx. Если приложение доступно

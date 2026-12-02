@@ -1,16 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service\Nginx;
-
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\BlockHtml;
-use acme\webguard\Support\Csv;
-use acme\webguard\Support\Tracking;
-use acme\webguard\Support\UrlMatcher;
-use yii\base\Component;
-
 /**
  * Генератор конфигов nginx для WebGuard.
  *
@@ -26,25 +15,45 @@ use yii\base\Component;
  *
  * @package acme\webguard\Service\Nginx
  */
+
+namespace acme\webguard\Service\Nginx;
+
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\BlockHtml;
+use acme\webguard\Support\Csv;
+use acme\webguard\Support\Tracking;
+use acme\webguard\Support\UrlMatcher;
+use Yii;
+use yii\base\Component;
+
 class NginxConfigBuilder extends Component
 {
-    /** @var string[] Поддерживаемые HTTP-статусы блокировки */
-    public const STATUSES = [403, 404, 503];
+    /** @var int[] Поддерживаемые HTTP-статусы блокировки */
+    const STATUSES = [403, 404, 503];
+
+    /** @var Settings */
+    private $settings;
 
     /** @var string Переменная nginx с кодом страны (настраивается: geoip2, geoip_country…) */
-    public string $geoipVar = '$geoip2_data_country_code';
+    public $geoipVar = '$geoip2_data_country_code';
 
-    public function __construct(
-        private readonly Settings $settings,
-        array $config = [],
-    ) {
+    /**
+     * @param Settings $settings
+     * @param array    $config
+     */
+    public function __construct(Settings $settings, array $config = [])
+    {
+        $this->settings = $settings;
+
         parent::__construct($config);
     }
 
     /**
      * Собирает конфиг для уровня http{} (map, geo, log_format).
+     *
+     * @return string
      */
-    public function mapsConfig(): string
+    public function mapsConfig()
     {
         $opts  = $this->options();
         $lines = $this->header('maps', $opts);
@@ -97,8 +106,10 @@ class NginxConfigBuilder extends Component
 
     /**
      * Собирает конфиг для уровня location{} (безопасен для Plesk).
+     *
+     * @return string
      */
-    public function locationConfig(): string
+    public function locationConfig()
     {
         $opts  = $this->options();
         $lines = $this->header('location', $opts);
@@ -128,10 +139,13 @@ class NginxConfigBuilder extends Component
      * Если капча включена и настроена, виджет подставляется в шаблон,
      * причём URL берётся из window.location.href: на момент генерации файла
      * конкретный запрошенный URL неизвестен.
+     *
+     * @param string $captchaWidget
+     * @return string
      */
-    public function blockHtml(string $captchaWidget = ''): string
+    public function blockHtml($captchaWidget = '')
     {
-        $opts    = $this->options();
+        $opts     = $this->options();
         $template = $opts['message'];
 
         if ($opts['captchaEnabled'] && $captchaWidget !== '') {
@@ -145,8 +159,10 @@ class NginxConfigBuilder extends Component
 
     /**
      * Сниппет include-директив для ручной вставки в nginx/Plesk.
+     *
+     * @return string
      */
-    public function manualSnippet(): string
+    public function manualSnippet()
     {
         $opts = $this->options();
 
@@ -180,7 +196,7 @@ class NginxConfigBuilder extends Component
      *
      * @return array<string, mixed>
      */
-    public function options(): array
+    public function options()
     {
         $status = $this->settings->int('block_http_status', 403);
         if (!in_array($status, self::STATUSES, true)) {
@@ -189,7 +205,7 @@ class NginxConfigBuilder extends Component
 
         $confPath = $this->settings->string('geoblock_sync_conf_path', '/etc/nginx/conf.d/webguard-blocked.auto.conf');
         $mapsPath = $this->settings->string('geoblock_sync_maps_path', '/etc/nginx/conf.d/webguard-maps.auto.conf');
-        [$blockHtmlPath, $blockHtmlUri] = $this->resolveBlockHtmlPath($confPath);
+        $htmlPath = $this->resolveBlockHtmlPath($confPath);
 
         return [
             'mode' => $this->settings->string('geoblock_mode', 'blacklist'),
@@ -207,8 +223,8 @@ class NginxConfigBuilder extends Component
             'captchaEnabled' => $this->settings->bool('captcha_enabled'),
             'confPath' => $confPath,
             'mapsPath' => $mapsPath,
-            'blockHtmlPath' => $blockHtmlPath,
-            'blockHtmlUri' => $blockHtmlUri,
+            'blockHtmlPath' => $htmlPath[0],
+            'blockHtmlUri' => $htmlPath[1],
             'testCmd' => $this->settings->string('geoblock_sync_test_cmd', 'nginx -t'),
             'reloadCmd' => $this->settings->string('geoblock_sync_reload_cmd', 'nginx -s reload'),
             'wlIpEnabled' => $this->settings->bool('wl_ip_enabled'),
@@ -231,12 +247,19 @@ class NginxConfigBuilder extends Component
      * Иначе (типовой случай /etc/nginx/conf.d) файл уходит в webroot под
      * /webguard/ и отдаётся nginx'ом как статика.
      *
+     * @param string $confPath
      * @return array{0: string, 1: string} [абсолютный путь, URI]
      */
-    protected function resolveBlockHtmlPath(string $confPath): array
+    protected function resolveBlockHtmlPath($confPath)
     {
-        $confDir  = dirname($confPath);
-        $webroot  = rtrim($this->settings->string('webroot', '') ?: (string) \Yii::getAlias('@webroot', false), '/\\');
+        $confDir = dirname($confPath);
+
+        $webroot = $this->settings->string('webroot', '');
+        if ($webroot === '') {
+            $alias   = Yii::getAlias('@webroot', false);
+            $webroot = is_string($alias) ? $alias : '';
+        }
+        $webroot = rtrim($webroot, '/\\');
 
         if ($webroot !== '' && $this->isInside($confDir, $webroot)) {
             $relative = '/' . ltrim(str_replace('\\', '/', substr($confDir, strlen($webroot))), '/');
@@ -251,8 +274,12 @@ class NginxConfigBuilder extends Component
 
     /**
      * Проверяет, что путь $path находится внутри $parent (без учёта регистра на Windows).
+     *
+     * @param string $path
+     * @param string $parent
+     * @return bool
      */
-    protected function isInside(string $path, string $parent): bool
+    protected function isInside($path, $parent)
     {
         $path   = str_replace('\\', '/', $path);
         $parent = str_replace('\\', '/', $parent);
@@ -261,16 +288,17 @@ class NginxConfigBuilder extends Component
             return stripos($path, $parent) === 0;
         }
 
-        return str_starts_with($path, $parent);
+        return strpos($path, $parent) === 0;
     }
 
     /**
      * Шапка конфига с диагностическими комментариями.
      *
+     * @param string               $kind
      * @param array<string, mixed> $opts
      * @return string[]
      */
-    protected function header(string $kind, array $opts): array
+    protected function header($kind, array $opts)
     {
         $lines   = [];
         $lines[] = '# Auto-generated by Advanced WebGuard (' . $kind . ') - ' . date('Y-m-d H:i:s');
@@ -293,9 +321,11 @@ class NginxConfigBuilder extends Component
     }
 
     /**
+     * @param bool     $enabled
      * @param string[] $list
+     * @return string
      */
-    protected function describe(bool $enabled, array $list): string
+    protected function describe($enabled, array $list)
     {
         return $enabled && $list !== []
             ? 'enabled (' . count($list) . ' entries)'
@@ -309,10 +339,12 @@ class NginxConfigBuilder extends Component
     /**
      * Geo-блок для списка IP/CIDR (директива geo работает с $remote_addr).
      *
+     * @param string   $varName
      * @param string[] $ipList
+     * @param string   $title
      * @return string[]
      */
-    protected function ipGeoMap(string $varName, array $ipList, string $title): array
+    protected function ipGeoMap($varName, array $ipList, $title)
     {
         $lines   = [];
         $lines[] = '# === ' . $title . ' ===';
@@ -337,7 +369,7 @@ class NginxConfigBuilder extends Component
      * @param array<string, mixed> $opts
      * @return string[]
      */
-    protected function geoMap(array $opts): array
+    protected function geoMap(array $opts)
     {
         $lines   = [];
         $lines[] = '# === GeoIP map ===';
@@ -377,7 +409,7 @@ class NginxConfigBuilder extends Component
      *
      * @return string[]
      */
-    protected function botMap(): array
+    protected function botMap()
     {
         $lines   = [];
         $lines[] = '# === Bot detection map ===';
@@ -400,7 +432,7 @@ class NginxConfigBuilder extends Component
      * @param string[] $domains
      * @return string[]
      */
-    protected function referrerWhitelistMap(array $domains): array
+    protected function referrerWhitelistMap(array $domains)
     {
         $lines   = [];
         $lines[] = '# === Referrer Whitelist map ===';
@@ -415,13 +447,13 @@ class NginxConfigBuilder extends Component
             }
 
             // Ведущий '*.' уже покрыт шаблоном ([^/]*\.)?
-            if (str_starts_with($domain, '*.')) {
+            if (strpos($domain, '*.') === 0) {
                 $domain = substr($domain, 2);
             }
 
             $escaped = preg_quote($domain, '/');
 
-            $lines[] = str_contains($domain, '.')
+            $lines[] = strpos($domain, '.') !== false
                 ? '    ~*//([^/]*\\.)?' . $escaped . ' 1;'
                 : '    ~*//([^/]*\\.)?' . $escaped . '\\. 1;';
         }
@@ -438,10 +470,12 @@ class NginxConfigBuilder extends Component
      *   - без '*' — совпадение по вхождению (regex не заякорен);
      *   - с '*'   — полное совпадение маски ^...$.
      *
+     * @param string   $varName
      * @param string[] $urlList
+     * @param string   $label
      * @return string[]
      */
-    protected function urlMap(string $varName, array $urlList, string $label): array
+    protected function urlMap($varName, array $urlList, $label)
     {
         $lines   = [];
         $lines[] = '# === ' . $label . ' ===';
@@ -472,7 +506,7 @@ class NginxConfigBuilder extends Component
      * @param string[] $extensions
      * @return string[]
      */
-    protected function staticMap(array $extensions): array
+    protected function staticMap(array $extensions)
     {
         $regex = implode('|', $extensions);
 
@@ -490,7 +524,7 @@ class NginxConfigBuilder extends Component
      *
      * @return string[]
      */
-    protected function blockLogFormat(): array
+    protected function blockLogFormat()
     {
         return [
             '# === Block log format ===',
@@ -513,7 +547,7 @@ class NginxConfigBuilder extends Component
      * @param array<string, mixed> $opts
      * @return string[]
      */
-    protected function selfExclusion(array $opts): array
+    protected function selfExclusion(array $opts)
     {
         $blockUriRegex = preg_quote((string) $opts['blockHtmlUri'], '/');
 
@@ -534,7 +568,7 @@ class NginxConfigBuilder extends Component
      *
      * @return string[]
      */
-    protected function selfExclusionReset(): array
+    protected function selfExclusionReset()
     {
         return [
             '# === Self-exclusion reset (after log_block capture) ===',
@@ -554,7 +588,7 @@ class NginxConfigBuilder extends Component
      * @param array<string, mixed> $opts
      * @return string[]
      */
-    protected function bypassLogic(array $opts): array
+    protected function bypassLogic(array $opts)
     {
         $lines   = [];
         $lines[] = '# === Bypass logic ===';
@@ -617,12 +651,15 @@ class NginxConfigBuilder extends Component
     /**
      * Генерирует блок if, сбрасывающий $webguard_block в 0.
      *
+     * @param string      $variable
+     * @param string      $value
+     * @param string|null $condition
      * @return string[]
      */
-    protected function setFlag(string $variable, string $value, ?string $condition = null): array
+    protected function setFlag($variable, $value, $condition = null)
     {
         return [
-            'if (' . $variable . ' = ' . ($condition ?? '1') . ') {',
+            'if (' . $variable . ' = ' . ($condition !== null ? $condition : '1') . ') {',
             '    set $webguard_block ' . $value . ';',
             '}',
         ];
@@ -631,9 +668,10 @@ class NginxConfigBuilder extends Component
     /**
      * Логика переменной $webguard_log_block.
      *
+     * @param bool $skipStatic
      * @return string[]
      */
-    protected function blockLogLogic(bool $skipStatic): array
+    protected function blockLogLogic($skipStatic)
     {
         $lines   = [];
         $lines[] = '# === Block logging switch ===';
@@ -661,7 +699,7 @@ class NginxConfigBuilder extends Component
      * @param array<string, mixed> $opts
      * @return string[]
      */
-    protected function locationBlock(array $opts): array
+    protected function locationBlock(array $opts)
     {
         $lines   = [];
         $lines[] = '# === Location-level block directive ===';

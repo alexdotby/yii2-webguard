@@ -1,16 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Factory;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Tracking;
-use Yii;
-use yii\base\InvalidConfigException;
-use yii\web\Request;
-
 /**
  * Сборка RequestContext из запроса Yii.
  *
@@ -21,17 +10,30 @@ use yii\web\Request;
  *
  * @package acme\webguard\Factory
  */
+
+namespace acme\webguard\Factory;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\Tracking;
+use Yii;
+use yii\base\InvalidConfigException;
+use yii\web\Request;
+
 final class ContextFactory
 {
     /**
      * Собирает контекст текущего запроса.
      *
+     * @param Request|null  $request
+     * @param Settings|null $settings
      * @throws InvalidConfigException
+     * @return RequestContext
      */
-    public static function create(?Request $request = null, ?Settings $settings = null): RequestContext
+    public static function create(Request $request = null, Settings $settings = null)
     {
-        $request  = $request ?? Yii::$app->getRequest();
-        $settings = $settings ?? Yii::$container->get(Settings::class);
+        $request  = $request !== null ? $request : Yii::$app->getRequest();
+        $settings = $settings !== null ? $settings : Yii::$container->get(Settings::class);
 
         if (!$request instanceof Request) {
             throw new InvalidConfigException('ContextFactory поддерживает только yii\web\Request.');
@@ -43,13 +45,13 @@ final class ContextFactory
         }
 
         return new RequestContext(
-            ip: (string) $request->getUserIP(),
-            userAgent: (string) $request->getUserAgent(),
-            referrer: (string) $request->getReferrer(),
-            requestUri: self::requestUri($request),
-            country: strtoupper(trim(self::country($request, $settings))),
-            bypassCookie: (string) $request->getCookies()->getValue(Tracking::BYPASS_COOKIE, ''),
-            params: $params,
+            (string) $request->getUserIP(),
+            (string) $request->getUserAgent(),
+            (string) $request->getReferrer(),
+            self::requestUri($request),
+            strtoupper(trim(self::country($request, $settings))),
+            (string) $request->getCookies()->getValue(Tracking::BYPASS_COOKIE, ''),
+            $params
         );
     }
 
@@ -58,8 +60,11 @@ final class ContextFactory
      *
      * В Joomla использовался $_SERVER['REQUEST_URI'] — то есть URL вместе с
      * query string, — именно по нему работают маски bl_url_list/wl_url_list.
+     *
+     * @param Request $request
+     * @return string
      */
-    public static function requestUri(Request $request): string
+    public static function requestUri(Request $request)
     {
         $url  = $request->getUrl();
         $path = $request->getPathInfo();
@@ -77,8 +82,12 @@ final class ContextFactory
      * Настройка geoblock_header_key может быть записана и как имя HTTP-заголовка
      * (X-Geoip-Country-Code), и в стиле $_SERVER (HTTP_GEOIP_COUNTRY_CODE) —
      * как это было в Joomla. Оба варианта нормализуются к виду X-Geoip-Country-Code.
+     *
+     * @param Request  $request
+     * @param Settings $settings
+     * @return string
      */
-    public static function country(Request $request, Settings $settings): string
+    public static function country(Request $request, Settings $settings)
     {
         $headerKey = $settings->string('geoblock_header_key', 'X-Geoip-Country-Code');
 
@@ -91,21 +100,26 @@ final class ContextFactory
      * HTTP_GEOIP_COUNTRY_CODE → Geoip-Country-Code
      * HTTP_CF_IPCOUNTRY       → Cf-Ipcountry
      * X-Geoip-Country-Code    → X-Geoip-Country-Code
+     *
+     * @param string $name
+     * @return string
      */
-    public static function normalizeHeaderName(string $name): string
+    public static function normalizeHeaderName($name)
     {
         $name = trim($name);
         if ($name === '') {
             return 'X-Geoip-Country-Code';
         }
 
-        if (str_starts_with(strtoupper($name), 'HTTP_')) {
+        if (strtoupper(substr($name, 0, 5)) === 'HTTP_') {
             $name = substr($name, 5);
             $name = str_replace('_', '-', $name);
         }
 
         return implode('-', array_map(
-            static fn(string $part): string => ucfirst(strtolower($part)),
+            function ($part) {
+                return ucfirst(strtolower($part));
+            },
             explode('-', $name)
         ));
     }

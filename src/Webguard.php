@@ -1,34 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Factory\ContextFactory;
-use acme\webguard\Guard\BlacklistGuard;
-use acme\webguard\Guard\BotdetectGuard;
-use acme\webguard\Guard\GeoblockGuard;
-use acme\webguard\Guard\WhitelistGuard;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\BotVerifier;
-use acme\webguard\Service\BypassCookie;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Nginx\NginxSync;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Tracking;
-use Yii;
-use yii\base\Application;
-use yii\base\BootstrapInterface;
-use yii\base\Component;
-use yii\base\InvalidConfigException;
-use yii\httpclient\Client;
-use yii\web\Application as WebApplication;
-use yii\web\Request;
-
 /**
  * Ядро WebGuard — аналог системного плагина plg_system_advanced_webguard.
  *
@@ -55,28 +26,57 @@ use yii\web\Request;
  *
  * @package acme\webguard
  */
+
+namespace acme\webguard;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Factory\ContextFactory;
+use acme\webguard\Guard\BlacklistGuard;
+use acme\webguard\Guard\BotdetectGuard;
+use acme\webguard\Guard\GeoblockGuard;
+use acme\webguard\Guard\WhitelistGuard;
+use acme\webguard\Service\Blocker;
+use acme\webguard\Service\BotCache;
+use acme\webguard\Service\BotVerifier;
+use acme\webguard\Service\BypassCookie;
+use acme\webguard\Service\CaptchaService;
+use acme\webguard\Service\Logger;
+use acme\webguard\Service\Nginx\NginxConfigBuilder;
+use acme\webguard\Service\Nginx\NginxSync;
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\Tracking;
+use Yii;
+use yii\base\BootstrapInterface;
+use yii\base\Component;
+use yii\httpclient\Client;
+use yii\web\Application as WebApplication;
+use yii\web\Request;
+
 class Webguard extends Component implements BootstrapInterface
 {
     /** @var bool Глобальный выключатель guard'а */
-    public bool $enabled = true;
+    public $enabled = true;
 
     /**
      * @var bool Режим «только логирование»: проверки выполняются, события
      *           пишутся в журнал, но запрос не прерывается. Рекомендуемый
      *           первый шаг выкатки.
      */
-    public bool $dryRun = false;
+    public $dryRun = false;
 
     /**
      * @var string[] Префиксы pathInfo, исключённые из проверок.
      *               Пустой массив — взять из настроек (ключ except).
      */
-    public array $except = [];
+    public $except = [];
 
     /**
      * {@inheritdoc}
+     *
+     * @param \yii\base\Application $app
+     * @return void
      */
-    public function bootstrap($app): void
+    public function bootstrap($app)
     {
         // Сервисы нужны и web-, и console-приложению (консольные команды
         // webguard/sync-nginx и webguard/clean работают через тот же контейнер).
@@ -92,20 +92,21 @@ class Webguard extends Component implements BootstrapInterface
      *
      * Если приложение уже определило сервис (container.definitions),
      * он не переопределяется — это позволяет точечно подменять реализации.
+     *
+     * @return void
      */
-    protected function registerServices(): void
+    protected function registerServices()
     {
         $container = Yii::$container;
 
-        $register = static function (string $class, callable $factory) use ($container): void {
+        $register = function ($class, $factory) use ($container) {
             if (!$container->has($class)) {
                 $container->setSingleton($class, $factory);
             }
         };
 
-        $register(Settings::class, static function (): Settings {
-            /** @var array<string, mixed> $defaults */
-            $defaults = Yii::$app->params['webguard'] ?? [];
+        $register(Settings::class, function () {
+            $defaults = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : [];
 
             return new Settings([
                 'defaults' => $defaults,
@@ -113,91 +114,93 @@ class Webguard extends Component implements BootstrapInterface
             ]);
         });
 
-        $register(Logger::class, static function (): Logger {
+        $register(Logger::class, function () {
             $logger = new Logger();
             $logger->configureFrom(Yii::$container->get(Settings::class));
 
             return $logger;
         });
 
-        $register(BypassCookie::class, static function (): BypassCookie {
+        $register(BypassCookie::class, function () {
             $cookie = new BypassCookie();
             $cookie->configureFrom(Yii::$container->get(Settings::class));
 
             return $cookie;
         });
 
-        $register(BotCache::class, static function (): BotCache {
-            /** @var Settings $settings */
+        $register(BotCache::class, function () {
             $settings = Yii::$container->get(Settings::class);
 
             return new BotCache(['ttl' => $settings->int('cache_ttl', 86400)]);
         });
 
-        $register(BotVerifier::class, static fn(): BotVerifier => new BotVerifier());
+        $register(BotVerifier::class, function () {
+            return new BotVerifier();
+        });
 
         // HTTP-клиент для верификации капчи. Транспорт не форсируется: если
         // расширение curl недоступно, yii\httpclient выберет потоковый.
-        $register(Client::class, static fn(): Client => new Client());
+        $register(Client::class, function () {
+            return new Client();
+        });
 
-        $register(CaptchaService::class, static function (): CaptchaService {
+        $register(CaptchaService::class, function () {
             return new CaptchaService(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(BypassCookie::class),
-                Yii::$container->get(Client::class),
+                Yii::$container->get(Client::class)
             );
         });
 
-        $register(Blocker::class, static function (): Blocker {
+        $register(Blocker::class, function () {
             return new Blocker(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
 
-        $register(WhitelistGuard::class, static function (): WhitelistGuard {
+        $register(WhitelistGuard::class, function () {
             return new WhitelistGuard(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(Blocker::class),
                 Yii::$container->get(BypassCookie::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
 
-        $register(BlacklistGuard::class, static function (): BlacklistGuard {
+        $register(BlacklistGuard::class, function () {
             return new BlacklistGuard(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(Blocker::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
 
-        $register(GeoblockGuard::class, static function (): GeoblockGuard {
+        $register(GeoblockGuard::class, function () {
             return new GeoblockGuard(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(Blocker::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
 
-        $register(BotdetectGuard::class, static function (): BotdetectGuard {
+        $register(BotdetectGuard::class, function () {
             return new BotdetectGuard(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(Blocker::class),
                 Yii::$container->get(BotVerifier::class),
                 Yii::$container->get(BotCache::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
 
-        $register(NginxConfigBuilder::class, static function (): NginxConfigBuilder {
-            /** @var Settings $settings */
+        $register(NginxConfigBuilder::class, function () {
             $settings = Yii::$container->get(Settings::class);
 
             $builder = new NginxConfigBuilder($settings);
@@ -206,12 +209,12 @@ class Webguard extends Component implements BootstrapInterface
             return $builder;
         });
 
-        $register(NginxSync::class, static function (): NginxSync {
+        $register(NginxSync::class, function () {
             return new NginxSync(
                 Yii::$container->get(Settings::class),
                 Yii::$container->get(Logger::class),
                 Yii::$container->get(NginxConfigBuilder::class),
-                Yii::$container->get(CaptchaService::class),
+                Yii::$container->get(CaptchaService::class)
             );
         });
     }
@@ -220,11 +223,11 @@ class Webguard extends Component implements BootstrapInterface
      * Конвейер проверок.
      *
      * ВНИМАНИЕ: блокировка выполняется внутри guard'ов через Blocker::block(),
-     * который вызывает Yii::$app->end() — то есть метод не возвращается.
+     * который заполняет response и вызывает Yii::$app->end().
      *
-     * @throws InvalidConfigException
+     * @return void
      */
-    public function guard(): void
+    public function guard()
     {
         if (!$this->enabled) {
             return;
@@ -239,27 +242,20 @@ class Webguard extends Component implements BootstrapInterface
             return;
         }
 
-        /** @var Settings $settings */
         $settings = Yii::$container->get(Settings::class);
 
         // Контекст собирается один раз и публикуется в единственном экземпляре
         // Logger — том же, который получают все guard'ы и Blocker.
         $ctx = ContextFactory::create($request, $settings);
 
-        /** @var Logger $logger */
         $logger = Yii::$container->get(Logger::class);
         $logger->configureFrom($settings, $ctx);
 
-        /** @var WhitelistGuard $whitelist */
         $whitelist = Yii::$container->get(WhitelistGuard::class);
-        /** @var BlacklistGuard $blacklist */
         $blacklist = Yii::$container->get(BlacklistGuard::class);
-        /** @var GeoblockGuard $geoblock */
-        $geoblock = Yii::$container->get(GeoblockGuard::class);
-        /** @var BotdetectGuard $botdetect */
+        $geoblock  = Yii::$container->get(GeoblockGuard::class);
         $botdetect = Yii::$container->get(BotdetectGuard::class);
-        /** @var CaptchaService $captcha */
-        $captcha = Yii::$container->get(CaptchaService::class);
+        $captcha   = Yii::$container->get(CaptchaService::class);
 
         // --- 1. Кука _bypass — наивысший приоритет ---------------------
         if ($whitelist->bypassCookieAllowed($ctx)) {
@@ -311,14 +307,21 @@ class Webguard extends Component implements BootstrapInterface
     /**
      * Прогон проверок в режиме dry-run: фиксирует то, что привело бы к блокировке,
      * не прерывая запрос. Тяжёлые DNS/WHOIS-проверки не выполняются.
+     *
+     * @param RequestContext $ctx
+     * @param Settings       $settings
+     * @param Logger         $logger
+     * @param WhitelistGuard $whitelist
+     * @param BlacklistGuard $blacklist
+     * @return void
      */
     protected function dryRunPass(
         RequestContext $ctx,
         Settings $settings,
         Logger $logger,
         WhitelistGuard $whitelist,
-        BlacklistGuard $blacklist,
-    ): void {
+        BlacklistGuard $blacklist
+    ) {
         $reasons = [];
 
         $urlWhitelisted = $settings->bool('wl_url_enabled') && $whitelist->matchesUrl($ctx);
@@ -340,19 +343,19 @@ class Webguard extends Component implements BootstrapInterface
         }
 
         if ($settings->bool('geoblock_enabled')) {
-            if ($ctx->country === '') {
+            if ($ctx->getCountry() === '') {
                 if ($settings->string('geoblock_missing_action', 'allow') === 'deny') {
                     $reasons[] = 'GEOBLOCK_MISSING';
                 }
             } else {
                 $countries = RequestContext::countries($settings->string('geoblock_countries', ''));
-                $inList    = in_array($ctx->country, $countries, true);
+                $inList    = in_array($ctx->getCountry(), $countries, true);
                 $mode      = $settings->string('geoblock_mode', 'blacklist');
 
                 if (($mode === 'blacklist' && $inList)
                     || ($mode === 'whitelist' && $countries !== [] && !$inList)
                 ) {
-                    $reasons[] = 'GEOBLOCK_' . $ctx->country;
+                    $reasons[] = 'GEOBLOCK_' . $ctx->getCountry();
                 }
             }
         }
@@ -368,14 +371,14 @@ class Webguard extends Component implements BootstrapInterface
      * На EVENT_BEFORE_REQUEST маршрут ещё не разрешён, поэтому сравниваем
      * с pathInfo, а не с route (см. config/webguard.php → except).
      *
-     * @throws InvalidConfigException
+     * @param Request $request
+     * @return bool
      */
-    public function isExcepted(Request $request): bool
+    public function isExcepted(Request $request)
     {
         $except = $this->except;
 
         if ($except === []) {
-            /** @var Settings $settings */
             $settings = Yii::$container->get(Settings::class);
             $except   = $settings->array('except', []);
         }
@@ -388,7 +391,7 @@ class Webguard extends Component implements BootstrapInterface
 
         foreach ($except as $prefix) {
             $prefix = rtrim((string) $prefix, '/');
-            if ($prefix !== '' && str_starts_with($path, $prefix)) {
+            if ($prefix !== '' && strpos($path, $prefix) === 0) {
                 return true;
             }
         }
@@ -401,7 +404,7 @@ class Webguard extends Component implements BootstrapInterface
      *
      * @return string[]
      */
-    public static function trackedParamKeys(): array
+    public static function trackedParamKeys()
     {
         return Tracking::allParamKeys();
     }

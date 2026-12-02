@@ -1,17 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Factory\ContextFactory;
-use acme\webguard\Support\Tracking;
-use Yii;
-use yii\base\Component;
-use yii\helpers\Json;
-use yii\httpclient\Client;
-
 /**
  * Яндекс SmartCaptcha: рендер виджета и серверная верификация токена.
  *
@@ -27,31 +15,69 @@ use yii\httpclient\Client;
  *
  * @package acme\webguard\Service
  */
+
+namespace acme\webguard\Service;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Factory\ContextFactory;
+use acme\webguard\Support\Tracking;
+use Yii;
+use yii\base\Component;
+use yii\helpers\Json;
+use yii\httpclient\Client;
+use yii\web\View;
+
 class CaptchaService extends Component
 {
     /** @var string Эндпоинт верификации токена */
-    public const VERIFY_URL = 'https://smartcaptcha.yandexcloud.net/validate';
+    const VERIFY_URL = 'https://smartcaptcha.yandexcloud.net/validate';
 
     /** @var string Источник скрипта виджета */
-    public const SCRIPT_URL = 'https://smartcaptcha.yandexcloud.net/captcha.js';
+    const SCRIPT_URL = 'https://smartcaptcha.yandexcloud.net/captcha.js';
 
     /** @var string ID контейнера виджета */
-    public const CONTAINER_ID = 'webguard-captcha-container';
+    const CONTAINER_ID = 'webguard-captcha-container';
 
+    /** @var Settings */
+    private $settings;
+
+    /** @var Logger */
+    private $logger;
+
+    /** @var BypassCookie */
+    private $bypassCookie;
+
+    /** @var Client|null */
+    private $httpClient;
+
+    /**
+     * @param Settings      $settings
+     * @param Logger        $logger
+     * @param BypassCookie  $bypassCookie
+     * @param Client|null   $httpClient
+     * @param array         $config
+     */
     public function __construct(
-        private readonly Settings $settings,
-        private readonly Logger $logger,
-        private readonly BypassCookie $bypassCookie,
-        private ?Client $httpClient = null,
-        array $config = [],
+        Settings $settings,
+        Logger $logger,
+        BypassCookie $bypassCookie,
+        Client $httpClient = null,
+        array $config = []
     ) {
+        $this->settings     = $settings;
+        $this->logger       = $logger;
+        $this->bypassCookie = $bypassCookie;
+        $this->httpClient   = $httpClient;
+
         parent::__construct($config);
     }
 
     /**
      * Заданы ли оба ключа (иначе капча считается ненастроенной).
+     *
+     * @return bool
      */
-    public function isConfigured(): bool
+    public function isConfigured()
     {
         return $this->serverKey() !== '' && $this->clientKey() !== '';
     }
@@ -59,10 +85,11 @@ class CaptchaService extends Component
     /**
      * Обрабатывает токен капчи из запроса.
      *
+     * @param RequestContext $ctx
      * @return bool true — токен валиден, кука _bypass установлена,
      *              запрос нужно пропустить дальше без редиректа
      */
-    public function handleVerification(RequestContext $ctx): bool
+    public function handleVerification(RequestContext $ctx)
     {
         if (!$this->isConfigured()) {
             return false;
@@ -73,7 +100,7 @@ class CaptchaService extends Component
             return false;
         }
 
-        if (!$this->verifyToken($token, $ctx->ip)) {
+        if (!$this->verifyToken($token, $ctx->getIp())) {
             return false;
         }
 
@@ -87,8 +114,10 @@ class CaptchaService extends Component
      * Регистрирует JS-скрипт, убирающий токен капчи из адресной строки.
      *
      * history.replaceState() не вызывает навигацию и не мешает куке _bypass.
+     *
+     * @return void
      */
-    public function registerUrlCleanup(): void
+    public function registerUrlCleanup()
     {
         $js = '(function(){try{'
             . 'var H=window.location.href,q=H.indexOf("?");'
@@ -103,7 +132,7 @@ class CaptchaService extends Component
             . 'if(window.history&&window.history.replaceState){window.history.replaceState(null,"",url);}'
             . '}catch(e){}})();';
 
-        Yii::$app->getView()->registerJs($js, \yii\web\View::POS_END, 'webguard-captcha-url-cleanup');
+        Yii::$app->getView()->registerJs($js, View::POS_END, 'webguard-captcha-url-cleanup');
     }
 
     /**
@@ -112,8 +141,9 @@ class CaptchaService extends Component
      * @param bool $useCurrentLocation Заменить жёсткий URL на window.location.href.
      *                                 Нужно для статической страницы nginx, где URL
      *                                 запроса на момент генерации неизвестен.
+     * @return string
      */
-    public function widget(bool $useCurrentLocation = false): string
+    public function widget($useCurrentLocation = false)
     {
         if (!$this->isConfigured()) {
             return '<!-- SmartCaptcha not configured -->';
@@ -158,8 +188,10 @@ class CaptchaService extends Component
 
     /**
      * Текущий URL без параметра с токеном капчи.
+     *
+     * @return string
      */
-    public function currentUrl(): string
+    public function currentUrl()
     {
         $request = Yii::$app->getRequest();
         $url     = ContextFactory::requestUri($request);
@@ -169,7 +201,8 @@ class CaptchaService extends Component
             return $url;
         }
 
-        [$path, $query] = $parts;
+        $path  = $parts[0];
+        $query = $parts[1];
 
         parse_str($query, $params);
         unset($params[Tracking::CAPTCHA_TOKEN]);
@@ -181,10 +214,14 @@ class CaptchaService extends Component
 
     /**
      * Отправляет токен на /validate и проверяет ответ.
+     *
+     * @param string $token
+     * @param string $ip
+     * @return bool
      */
-    public function verifyToken(string $token, string $ip): bool
+    public function verifyToken($token, $ip)
     {
-        $client = $this->httpClient ?? new Client();
+        $client  = $this->httpClient !== null ? $this->httpClient : new Client();
         $timeout = $this->settings->int('captcha_verify_timeout', 5);
 
         try {
@@ -213,15 +250,15 @@ class CaptchaService extends Component
                 return false;
             }
 
-            if (($data['status'] ?? '') === 'ok') {
+            if (isset($data['status']) && $data['status'] === 'ok') {
                 return true;
             }
 
-            $message = $data['message'] ?? Json::encode($data);
+            $message = isset($data['message']) ? $data['message'] : Json::encode($data);
             $this->logger->event('CAPTCHA_FAIL', 'SmartCaptcha rejected: ' . (string) $message);
 
             return false;
-        } catch (\Throwable $e) {
+        } catch (\Exception $e) {
             $this->logger->event('CAPTCHA_FAIL', 'SmartCaptcha API unreachable: ' . $e->getMessage());
 
             return false;
@@ -230,16 +267,20 @@ class CaptchaService extends Component
 
     /**
      * Серверный ключ.
+     *
+     * @return string
      */
-    public function serverKey(): string
+    public function serverKey()
     {
         return $this->settings->string('captcha_server_key', '');
     }
 
     /**
      * Клиентский ключ (site key).
+     *
+     * @return string
      */
-    public function clientKey(): string
+    public function clientKey()
     {
         return $this->settings->string('captcha_client_key', '');
     }

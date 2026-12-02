@@ -1,18 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Guard;
-
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Csv;
-use acme\webguard\Support\Ip;
-use acme\webguard\Support\UrlMatcher;
-
 /**
  * Чёрный список: блокировка по IP и по URL-маскам.
  *
@@ -26,14 +13,33 @@ use acme\webguard\Support\UrlMatcher;
  *
  * @package acme\webguard\Guard
  */
+
+namespace acme\webguard\Guard;
+
+use acme\webguard\Dto\RequestContext;
+use acme\webguard\Service\Blocker;
+use acme\webguard\Service\CaptchaService;
+use acme\webguard\Service\Logger;
+use acme\webguard\Service\Settings;
+use acme\webguard\Support\Csv;
+use acme\webguard\Support\Ip;
+use acme\webguard\Support\UrlMatcher;
+
 class BlacklistGuard extends BaseGuard
 {
+    /**
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param Blocker             $blocker
+     * @param CaptchaService|null $captcha
+     * @param array               $config
+     */
     public function __construct(
         Settings $settings,
         Logger $logger,
         Blocker $blocker,
-        ?CaptchaService $captcha = null,
-        array $config = [],
+        CaptchaService $captcha = null,
+        array $config = []
     ) {
         parent::__construct($settings, $logger, $blocker, $captcha, $config);
     }
@@ -41,9 +47,10 @@ class BlacklistGuard extends BaseGuard
     /**
      * Выполняет оба правила (совместимость с интерфейсом GuardInterface).
      *
+     * @param RequestContext $ctx
      * @return bool всегда false: блокировка не возвращает управление
      */
-    public function check(RequestContext $ctx): bool
+    public function check(RequestContext $ctx)
     {
         $this->checkIp($ctx);
         $this->checkUrl($ctx);
@@ -53,8 +60,11 @@ class BlacklistGuard extends BaseGuard
 
     /**
      * Правило IP: жёсткая блокировка без капчи.
+     *
+     * @param RequestContext $ctx
+     * @return void
      */
-    public function checkIp(RequestContext $ctx): void
+    public function checkIp(RequestContext $ctx)
     {
         if (!$this->settings->bool('blacklist_enabled')) {
             return;
@@ -64,14 +74,17 @@ class BlacklistGuard extends BaseGuard
             return;
         }
 
-        $this->logBlock('IP', $ctx->ip);
+        $this->logBlock('IP', $ctx->getIp());
         $this->blocker->block('BLACKLIST');
     }
 
     /**
      * Правило URL: блокировка либо капча (в зависимости от captcha_enabled).
+     *
+     * @param RequestContext $ctx
+     * @return void
      */
-    public function checkUrl(RequestContext $ctx): void
+    public function checkUrl(RequestContext $ctx)
     {
         if (!$this->settings->bool('blacklist_enabled')) {
             return;
@@ -81,16 +94,19 @@ class BlacklistGuard extends BaseGuard
             return;
         }
 
-        $this->logBlock('URL', $ctx->requestUri);
+        $this->logBlock('URL', $ctx->getRequestUri());
         $this->blockOrCaptcha('BLACKLIST_URL');
     }
 
     /**
      * Находится ли IP посетителя в чёрном списке.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function matchesIp(RequestContext $ctx): bool
+    public function matchesIp(RequestContext $ctx)
     {
-        if ($ctx->ip === '') {
+        if ($ctx->getIp() === '') {
             return false;
         }
 
@@ -99,15 +115,18 @@ class BlacklistGuard extends BaseGuard
             return false;
         }
 
-        return Ip::inAny($ctx->ip, $entries);
+        return Ip::inAny($ctx->getIp(), $entries);
     }
 
     /**
      * Совпадает ли URL запроса с маской из чёрного списка.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function matchesUrl(RequestContext $ctx): bool
+    public function matchesUrl(RequestContext $ctx)
     {
-        if ($ctx->requestUri === '') {
+        if ($ctx->getRequestUri() === '') {
             return false;
         }
 
@@ -116,13 +135,17 @@ class BlacklistGuard extends BaseGuard
             return false;
         }
 
-        return UrlMatcher::matchAny($ctx->requestUri, $entries);
+        return UrlMatcher::matchAny($ctx->getRequestUri(), $entries);
     }
 
     /**
      * Логирует блокировку по чёрному списку.
+     *
+     * @param string $rule
+     * @param string $detail
+     * @return void
      */
-    protected function logBlock(string $rule, string $detail = ''): void
+    protected function logBlock($rule, $detail = '')
     {
         $this->logger->event(
             'BLACKLIST_' . $rule,

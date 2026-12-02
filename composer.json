@@ -2,6 +2,7 @@
     "name": "acme/yii2-webguard",
     "description": "Комплексная защита Yii2-приложения: гео-блокировка, белый список (UTM/IP/Referrer/URL), чёрный список, обнаружение поддельных роботов, Яндекс SmartCaptcha, синхронизация правил с nginx. Порт Joomla-плагина plg_system_advanced_webguard.",
     "type": "yii2-extension",
+    "version": "1.0.0",
     "license": "GPL-3.0-or-later",
     "keywords": [
         "yii2",
@@ -16,13 +17,13 @@
         "webguard"
     ],
     "require": {
-        "php": ">=8.1",
-        "yiisoft/yii2": "~2.0.49",
-        "yiisoft/yii2-httpclient": "^2.0",
-        "symfony/process": "^5.4 || ^6.0 || ^7.0"
+        "php": ">=7.1.33",
+        "yiisoft/yii2": "~2.0.49.4",
+        "yiisoft/yii2-httpclient": "^2.0.16",
+        "symfony/process": "^4.4.44"
     },
     "require-dev": {
-        "phpunit/phpunit": "^9.6 || ^10.5"
+        "phpunit/phpunit": "^7.5.20"
     },
     "autoload": {
         "psr-4": {
@@ -40,6 +41,9 @@
         }
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "platform": {
+            "php": "7.1.33"
+        }
     }
 }

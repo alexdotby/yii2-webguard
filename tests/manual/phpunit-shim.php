@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Минимальная замена PHPUnit для прогона тестов без composer install.
  *
@@ -20,15 +18,15 @@ namespace PHPUnit\Framework {
 
     class TestCase
     {
-        protected function setUp(): void
+        protected function setUp()
         {
         }
 
-        protected function tearDown(): void
+        protected function tearDown()
         {
         }
 
-        public static function assertSame($expected, $actual, string $message = ''): void
+        public static function assertSame($expected, $actual, $message = '')
         {
             if ($expected !== $actual) {
                 throw new AssertionFailure(
@@ -39,30 +37,37 @@ namespace PHPUnit\Framework {
             }
         }
 
-        public static function assertTrue($actual, string $message = ''): void
+        public static function assertTrue($actual, $message = '')
         {
             if ($actual !== true) {
                 throw new AssertionFailure(($message !== '' ? $message . ' — ' : '') . 'ожидалось true, получено ' . var_export($actual, true));
             }
         }
 
-        public static function assertFalse($actual, string $message = ''): void
+        public static function assertFalse($actual, $message = '')
         {
             if ($actual !== false) {
                 throw new AssertionFailure(($message !== '' ? $message . ' — ' : '') . 'ожидалось false, получено ' . var_export($actual, true));
             }
         }
 
-        public static function assertNull($actual, string $message = ''): void
+        public static function assertNull($actual, $message = '')
         {
             if ($actual !== null) {
                 throw new AssertionFailure(($message !== '' ? $message . ' — ' : '') . 'ожидалось null');
             }
         }
 
-        public static function assertStringContainsString(string $needle, string $haystack, string $message = ''): void
+        public static function assertNotNull($actual, $message = '')
         {
-            if (!str_contains($haystack, $needle)) {
+            if ($actual === null) {
+                throw new AssertionFailure(($message !== '' ? $message . ' — ' : '') . 'ожидалось не null');
+            }
+        }
+
+        public static function assertStringContainsString($needle, $haystack, $message = '')
+        {
+            if (strpos($haystack, $needle) === false) {
                 throw new AssertionFailure(($message !== '' ? $message . ' — ' : '') . 'строка не содержит ' . var_export($needle, true));
             }
         }

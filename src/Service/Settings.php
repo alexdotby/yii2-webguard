@@ -1,15 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use acme\webguard\Guard\GeoblockGuard;
-use Yii;
-use yii\base\Component;
-use yii\base\InvalidConfigException;
-use yii\caching\TagDependency;
-
 /**
  * Типизированный доступ к настройкам WebGuard.
  *
@@ -24,33 +14,43 @@ use yii\caching\TagDependency;
  *
  * @package acme\webguard\Service
  */
+
+namespace acme\webguard\Service;
+
+use acme\webguard\Guard\GeoblockGuard;
+use Yii;
+use yii\base\Component;
+use yii\base\InvalidConfigException;
+use yii\caching\TagDependency;
+use yii\db\Connection;
+
 class Settings extends Component
 {
-    public const CACHE_TAG = 'webguard.settings';
+    const CACHE_TAG = 'webguard.settings';
 
     /** @var string Событие: настройки сохранены (вместо Joomla onExtensionAfterSave) */
-    public const EVENT_AFTER_SAVE = 'afterSave';
+    const EVENT_AFTER_SAVE = 'afterSave';
 
     /** @var array<string, mixed> Дефолты из config/webguard.php */
-    public array $defaults = [];
+    public $defaults = [];
 
     /** @var bool Читать ли оверрайды из БД */
-    public bool $dbOverrides = true;
+    public $dbOverrides = true;
 
     /** @var string|null Имя компонента БД, null — компонент приложения по умолчанию */
-    public ?string $db = null;
+    public $db;
 
     /** @var string Имя таблицы с оверрайдами (без префикса) */
-    public string $tableName = '{{%webguard_setting}}';
+    public $tableName = '{{%webguard_setting}}';
 
     /** @var array<string, mixed>|null Разрешённые значения */
-    private ?array $values = null;
+    private $values;
 
     /**
      * {@inheritdoc}
      * @throws InvalidConfigException
      */
-    public function init(): void
+    public function init()
     {
         parent::init();
 
@@ -61,23 +61,31 @@ class Settings extends Component
 
     /**
      * Значение настройки без приведения типа.
+     *
+     * @param string $key
+     * @param mixed  $default
+     * @return mixed
      */
-    public function get(string $key, mixed $default = null): mixed
+    public function get($key, $default = null)
     {
         $values = $this->all();
 
-        return $values[$key] ?? $default;
+        return isset($values[$key]) || array_key_exists($key, $values) ? $values[$key] : $default;
     }
 
     /**
      * Значение как bool (Joomla хранила флаги строками '0'/'1').
+     *
+     * @param string $key
+     * @param bool   $default
+     * @return bool
      */
-    public function bool(string $key, bool $default = false): bool
+    public function bool($key, $default = false)
     {
         $value = $this->get($key);
 
         if ($value === null) {
-            return $default;
+            return (bool) $default;
         }
 
         return is_bool($value) ? $value : (bool) (int) $value;
@@ -85,34 +93,44 @@ class Settings extends Component
 
     /**
      * Значение как int.
+     *
+     * @param string $key
+     * @param int    $default
+     * @return int
      */
-    public function int(string $key, int $default = 0): int
+    public function int($key, $default = 0)
     {
         $value = $this->get($key);
 
-        return $value === null || $value === '' ? $default : (int) $value;
+        return $value === null || $value === '' ? (int) $default : (int) $value;
     }
 
     /**
      * Значение как string.
+     *
+     * @param string $key
+     * @param string $default
+     * @return string
      */
-    public function string(string $key, string $default = ''): string
+    public function string($key, $default = '')
     {
         $value = $this->get($key);
 
         if ($value === null) {
-            return $default;
+            return (string) $default;
         }
 
-        return is_scalar($value) ? (string) $value : $default;
+        return is_scalar($value) ? (string) $value : (string) $default;
     }
 
     /**
      * Значение как массив (для блоков конфига вроде except).
      *
-     * @return array<int|string, mixed>
+     * @param string $key
+     * @param array  $default
+     * @return array
      */
-    public function array(string $key, array $default = []): array
+    public function array($key, array $default = [])
     {
         $value = $this->get($key);
 
@@ -124,7 +142,7 @@ class Settings extends Component
      *
      * @return array<string, mixed>
      */
-    public function all(): array
+    public function all()
     {
         if ($this->values !== null) {
             return $this->values;
@@ -137,20 +155,23 @@ class Settings extends Component
         }
 
         // Пресет стран переопределяет geoblock_countries (логика из конструктора плагина).
-        $preset = (string) ($values['geoblock_preset'] ?? '');
+        $preset = isset($values['geoblock_preset']) ? (string) $values['geoblock_preset'] : '';
         if ($preset !== '' && isset(GeoblockGuard::PRESETS[$preset])) {
             $values['geoblock_countries'] = GeoblockGuard::PRESETS[$preset];
         }
 
-        return $this->values = $values;
+        $this->values = $values;
+
+        return $this->values;
     }
 
     /**
      * Сохраняет оверрайды настроек и инвалидирует кэш.
      *
      * @param array<string, mixed> $values Пары ключ => значение
+     * @return void
      */
-    public function save(array $values): void
+    public function save(array $values)
     {
         $db      = $this->db();
         $now     = date('Y-m-d H:i:s');
@@ -164,6 +185,10 @@ class Settings extends Component
             $encoded = is_array($value)
                 ? json_encode($value, JSON_UNESCAPED_UNICODE)
                 : (string) $value;
+
+            if ($encoded === false) {
+                $encoded = '';
+            }
 
             $exists = (new \yii\db\Query())
                 ->from($this->tableName)
@@ -195,12 +220,14 @@ class Settings extends Component
      *
      * В плагине это делалось через cache->purgeNamespace('bot_') при изменении
      * botdetect_known_bots; здесь тег инвалидируется целиком вместе с настройками.
+     *
+     * @return void
      */
-    public function reset(): void
+    public function reset()
     {
         $this->values = null;
 
-        if (Yii::$app?->getCache() !== null) {
+        if (Yii::$app !== null && Yii::$app->getCache() !== null) {
             TagDependency::invalidate(Yii::$app->cache, [self::CACHE_TAG, BotCache::CACHE_TAG]);
         }
     }
@@ -210,20 +237,19 @@ class Settings extends Component
      *
      * @return array<string, mixed>
      */
-    protected function loadOverrides(): array
+    protected function loadOverrides()
     {
         if (!$this->dbOverrides) {
             return [];
         }
 
-        $cache = Yii::$app?->getCache();
+        $cache = Yii::$app !== null ? Yii::$app->getCache() : null;
         if ($cache === null) {
             return $this->queryOverrides();
         }
 
         $key = 'webguard:settings:overrides';
 
-        /** @var array<string, mixed>|false $cached */
         $cached = $cache->get($key);
         if ($cached !== false) {
             return $cached;
@@ -238,14 +264,14 @@ class Settings extends Component
     /**
      * @return array<string, mixed>
      */
-    protected function queryOverrides(): array
+    protected function queryOverrides()
     {
         try {
             $rows = (new \yii\db\Query())
                 ->select(['key', 'value'])
                 ->from($this->tableName)
                 ->all($this->db());
-        } catch (\Throwable $e) {
+        } catch (\Exception $e) {
             // Таблицы ещё нет (до миграции) — работаем на дефолтах, но не роняем сайт.
             Yii::warning('WebGuard: не удалось прочитать настройки из БД: ' . $e->getMessage(), 'webguard');
 
@@ -254,7 +280,7 @@ class Settings extends Component
 
         $overrides = [];
         foreach ($rows as $row) {
-            $value = $row['value'];
+            $value   = $row['value'];
             $decoded = is_string($value) ? json_decode($value, true) : null;
 
             $overrides[(string) $row['key']] = json_last_error() === JSON_ERROR_NONE && $decoded !== null
@@ -267,12 +293,13 @@ class Settings extends Component
 
     /**
      * @throws InvalidConfigException
+     * @return Connection
      */
-    protected function db(): \yii\db\Connection
+    protected function db()
     {
         $db = $this->db === null ? Yii::$app->getDb() : Yii::$app->get($this->db);
 
-        if (!$db instanceof \yii\db\Connection) {
+        if (!$db instanceof Connection) {
             throw new InvalidConfigException('Settings::$db должен указывать на yii\db\Connection.');
         }
 

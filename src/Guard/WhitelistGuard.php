@@ -1,6 +1,14 @@
 <?php
 
-declare(strict_types=1);
+/**
+ * Белый список: кука _bypass, UTM/click-id, IP/CIDR, Referrer, URL.
+ *
+ * Порт AdvancedWebGuardWhitelist. Логика разбита на независимые публичные
+ * методы, потому что главный конвейер вызывает их в разном порядке:
+ * кука и URL проверяются отдельно от остальных правил (см. Webguard::guard()).
+ *
+ * @package acme\webguard\Guard
+ */
 
 namespace acme\webguard\Guard;
 
@@ -16,25 +24,29 @@ use acme\webguard\Support\Ip;
 use acme\webguard\Support\Tracking;
 use acme\webguard\Support\UrlMatcher;
 
-/**
- * Белый список: кука _bypass, UTM/click-id, IP/CIDR, Referrer, URL.
- *
- * Порт AdvancedWebGuardWhitelist. Логика разбита на независимые публичные
- * методы, потому что главный конвейер вызывает их в разном порядке:
- * кука и URL проверяются отдельно от остальных правил (см. Webguard::guard()).
- *
- * @package acme\webguard\Guard
- */
 class WhitelistGuard extends BaseGuard
 {
+    /** @var BypassCookie */
+    private $bypassCookie;
+
+    /**
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param Blocker             $blocker
+     * @param BypassCookie        $bypassCookie
+     * @param CaptchaService|null $captcha
+     * @param array               $config
+     */
     public function __construct(
         Settings $settings,
         Logger $logger,
         Blocker $blocker,
-        private readonly BypassCookie $bypassCookie,
-        ?CaptchaService $captcha = null,
-        array $config = [],
+        BypassCookie $bypassCookie,
+        CaptchaService $captcha = null,
+        array $config = []
     ) {
+        $this->bypassCookie = $bypassCookie;
+
         parent::__construct($settings, $logger, $blocker, $captcha, $config);
     }
 
@@ -43,8 +55,11 @@ class WhitelistGuard extends BaseGuard
      *
      * ВАЖНО: не зависит от whitelist_enabled — кука имеет наивысший приоритет
      * и пропускает запрос даже при включённой URL-блокировке чёрного списка.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function bypassCookieAllowed(RequestContext $ctx): bool
+    public function bypassCookieAllowed(RequestContext $ctx)
     {
         if (!$ctx->hasBypassCookie()) {
             return false;
@@ -58,9 +73,10 @@ class WhitelistGuard extends BaseGuard
     /**
      * Все правила белого списка по порядку плагина: UTM → IP → Referrer → URL.
      *
+     * @param RequestContext $ctx
      * @return bool true — запрос пропущен по одному из правил
      */
-    public function check(RequestContext $ctx): bool
+    public function check(RequestContext $ctx)
     {
         if ($this->bypassCookieAllowed($ctx)) {
             return true;
@@ -77,19 +93,19 @@ class WhitelistGuard extends BaseGuard
         }
 
         if ($this->settings->bool('wl_ip_enabled') && $this->checkIp($ctx)) {
-            $this->logPass('IP', $ctx->ip);
+            $this->logPass('IP', $ctx->getIp());
 
             return true;
         }
 
         if ($this->settings->bool('wl_ref_enabled') && $this->checkReferrer($ctx)) {
-            $this->logPass('REF', $ctx->referrer);
+            $this->logPass('REF', $ctx->getReferrer());
 
             return true;
         }
 
         if ($this->settings->bool('wl_url_enabled') && $this->matchesUrl($ctx)) {
-            $this->logPass('URL', $ctx->requestUri);
+            $this->logPass('URL', $ctx->getRequestUri());
 
             return true;
         }
@@ -106,8 +122,11 @@ class WhitelistGuard extends BaseGuard
      *
      * В режиме 'any' достаточно любого UTM/click-id, в режиме 'strict' —
      * только utm_source из списка wl_utm_sources ('*' — любой).
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function checkUtm(RequestContext $ctx): bool
+    public function checkUtm(RequestContext $ctx)
     {
         $mode = $this->settings->string('wl_utm_mode', 'any');
 
@@ -157,16 +176,22 @@ class WhitelistGuard extends BaseGuard
 
     /**
      * Есть ли в запросе любой стандартный UTM-параметр.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function hasAnyUtmParam(RequestContext $ctx): bool
+    public function hasAnyUtmParam(RequestContext $ctx)
     {
         return $ctx->hasAnyParam(Tracking::UTM_KEYS);
     }
 
     /**
      * Есть ли клик-идентификатор из включённых групп.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function hasAnyClickId(RequestContext $ctx): bool
+    public function hasAnyClickId(RequestContext $ctx)
     {
         foreach (Tracking::clickGroups() as $flag => $keys) {
             if (!$this->settings->bool($flag, true)) {
@@ -188,10 +213,13 @@ class WhitelistGuard extends BaseGuard
     /**
      * Пропускает посетителей с разрешённых IP/CIDR (кука _bypass НЕ ставится —
      * как и в плагине, IP-правило куку не устанавливает).
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function checkIp(RequestContext $ctx): bool
+    public function checkIp(RequestContext $ctx)
     {
-        if ($ctx->ip === '') {
+        if ($ctx->getIp() === '') {
             return false;
         }
 
@@ -200,7 +228,7 @@ class WhitelistGuard extends BaseGuard
             return false;
         }
 
-        return Ip::inAny($ctx->ip, $entries);
+        return Ip::inAny($ctx->getIp(), $entries);
     }
 
     // -----------------------------------------------------------------
@@ -209,10 +237,13 @@ class WhitelistGuard extends BaseGuard
 
     /**
      * Пропускает посетителей с доверенных доменов (ставит куку _bypass).
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function checkReferrer(RequestContext $ctx): bool
+    public function checkReferrer(RequestContext $ctx)
     {
-        $host = DomainMatcher::hostFromUrl($ctx->referrer);
+        $host = DomainMatcher::hostFromUrl($ctx->getReferrer());
         if ($host === '') {
             return false;
         }
@@ -239,10 +270,13 @@ class WhitelistGuard extends BaseGuard
      * Совпадает ли URL запроса с маской из белого списка.
      *
      * Кука _bypass НЕ устанавливается: правило действует только на текущий запрос.
+     *
+     * @param RequestContext $ctx
+     * @return bool
      */
-    public function matchesUrl(RequestContext $ctx): bool
+    public function matchesUrl(RequestContext $ctx)
     {
-        if ($ctx->requestUri === '') {
+        if ($ctx->getRequestUri() === '') {
             return false;
         }
 
@@ -251,7 +285,7 @@ class WhitelistGuard extends BaseGuard
             return false;
         }
 
-        return UrlMatcher::matchAny($ctx->requestUri, $entries);
+        return UrlMatcher::matchAny($ctx->getRequestUri(), $entries);
     }
 
     // -----------------------------------------------------------------
@@ -260,16 +294,22 @@ class WhitelistGuard extends BaseGuard
 
     /**
      * Ставит куку _bypass (делегирует в сервис — вместо статического Utils).
+     *
+     * @return void
      */
-    protected function setBypassCookie(): void
+    protected function setBypassCookie()
     {
         $this->bypassCookie->set();
     }
 
     /**
      * Логирует пропуск по белому списку.
+     *
+     * @param string $rule
+     * @param string $detail
+     * @return void
      */
-    protected function logPass(string $rule, string $detail = ''): void
+    protected function logPass($rule, $detail = '')
     {
         if (!$this->settings->bool('whitelist_log', true)) {
             return;

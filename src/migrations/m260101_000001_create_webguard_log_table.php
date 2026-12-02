@@ -1,11 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\migrations;
-
-use yii\db\Migration;
-
 /**
  * Журнал событий безопасности WebGuard.
  *
@@ -14,10 +8,20 @@ use yii\db\Migration;
  *
  * Применение:
  *   yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
+ *
+ * @package acme\webguard\migrations
  */
+
+namespace acme\webguard\migrations;
+
+use yii\db\Migration;
+
 class m260101_000001_create_webguard_log_table extends Migration
 {
-    public function safeUp(): void
+    /**
+     * @return void
+     */
+    public function safeUp()
     {
         $this->createTable('{{%webguard_log}}', [
             'id' => $this->primaryKey(),
@@ -37,7 +41,10 @@ class m260101_000001_create_webguard_log_table extends Migration
         $this->createIndex('idx-webguard_log-created', '{{%webguard_log}}', 'created_at');
     }
 
-    public function safeDown(): void
+    /**
+     * @return void
+     */
+    public function safeDown()
     {
         $this->dropTable('{{%webguard_log}}');
     }

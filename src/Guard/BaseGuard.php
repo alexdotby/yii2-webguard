@@ -1,6 +1,14 @@
 <?php
 
-declare(strict_types=1);
+/**
+ * Базовый guard с общим методом «заблокировать или показать капчу».
+ *
+ * Заменяет AdvancedWebGuardUtils::blockOrCaptcha() и абстрактный
+ * AdvancedWebGuardBaseGuard: колбэки из Joomla-версии больше не нужны,
+ * зависимости приходят через конструктор.
+ *
+ * @package acme\webguard\Guard
+ */
 
 namespace acme\webguard\Guard;
 
@@ -11,24 +19,39 @@ use acme\webguard\Service\Logger;
 use acme\webguard\Service\Settings;
 use yii\base\Component;
 
-/**
- * Базовый guard с общим методом «заблокировать или показать капчу».
- *
- * Заменяет AdvancedWebGuardUtils::blockOrCaptcha() и абстрактный
- * AdvancedWebGuardBaseGuard: в PHP 8 это обычный базовый класс без костылей
- * вокруг callbacks.
- *
- * @package acme\webguard\Guard
- */
 abstract class BaseGuard extends Component implements GuardInterface
 {
+    /** @var Settings */
+    protected $settings;
+
+    /** @var Logger */
+    protected $logger;
+
+    /** @var Blocker */
+    protected $blocker;
+
+    /** @var CaptchaService|null */
+    protected $captcha;
+
+    /**
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param Blocker             $blocker
+     * @param CaptchaService|null $captcha
+     * @param array               $config
+     */
     public function __construct(
-        protected readonly Settings $settings,
-        protected readonly Logger $logger,
-        protected readonly Blocker $blocker,
-        protected readonly ?CaptchaService $captcha = null,
-        array $config = [],
+        Settings $settings,
+        Logger $logger,
+        Blocker $blocker,
+        CaptchaService $captcha = null,
+        array $config = []
     ) {
+        $this->settings = $settings;
+        $this->logger   = $logger;
+        $this->blocker  = $blocker;
+        $this->captcha  = $captcha;
+
         parent::__construct($config);
     }
 
@@ -37,10 +60,13 @@ abstract class BaseGuard extends Component implements GuardInterface
      *
      * Если captcha_enabled=1, но ключи не заданы, происходит fallback на
      * жёсткую блокировку (поведение Joomla-плагина сохранено).
+     *
+     * @param string $event
+     * @return void
      */
-    protected function blockOrCaptcha(string $event): never
+    protected function blockOrCaptcha($event)
     {
-        if ($this->settings->bool('captcha_enabled') && $this->captcha?->isConfigured()) {
+        if ($this->settings->bool('captcha_enabled') && $this->captcha !== null && $this->captcha->isConfigured()) {
             $this->blocker->blockWithCaptcha($event);
         }
 

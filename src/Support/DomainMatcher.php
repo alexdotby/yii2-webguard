@@ -1,9 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Support;
-
 /**
  * Сопоставление хоста с шаблоном домена.
  *
@@ -14,13 +10,17 @@ namespace acme\webguard\Support;
  *
  * @package acme\webguard\Support
  */
+
+namespace acme\webguard\Support;
+
 final class DomainMatcher
 {
     /**
      * @param string $host    Хост (регистр не важен, приводится к нижнему)
      * @param string $pattern Шаблон из настройки
+     * @return bool
      */
-    public static function match(string $host, string $pattern): bool
+    public static function match($host, $pattern)
     {
         $host    = strtolower(trim($host));
         $pattern = strtolower(trim($pattern));
@@ -30,17 +30,17 @@ final class DomainMatcher
         }
 
         // Wildcard: *.example.com → ожидаем суффикс .example.com
-        if (str_starts_with($pattern, '*.')) {
+        if (strpos($pattern, '*.') === 0) {
             $suffix    = substr($pattern, 1); // убираем '*', оставляем '.example.com'
             $suffixLen = strlen($suffix);
 
             return $suffixLen > 1
-                && str_ends_with($host, $suffix)
+                && substr($host, -$suffixLen) === $suffix
                 && strlen($host) >= $suffixLen + 1; // минимум 'x.example.com'
         }
 
         // Частичный домен (без точки — без доменной зоны)
-        if (!str_contains($pattern, '.')) {
+        if (strpos($pattern, '.') === false) {
             $escaped = preg_quote($pattern, '/');
 
             return (bool) preg_match('/^(.*\.)?' . $escaped . '\./', $host);
@@ -52,9 +52,11 @@ final class DomainMatcher
     /**
      * Проверяет хост по списку шаблонов.
      *
+     * @param string   $host
      * @param string[] $patterns
+     * @return bool
      */
-    public static function matchAny(string $host, array $patterns): bool
+    public static function matchAny($host, array $patterns)
     {
         foreach ($patterns as $pattern) {
             if (self::match($host, (string) $pattern)) {
@@ -68,9 +70,10 @@ final class DomainMatcher
     /**
      * Извлекает хост из URL referrer'а.
      *
+     * @param string $url
      * @return string Хост в нижнем регистре или '' если разобрать не удалось
      */
-    public static function hostFromUrl(string $url): string
+    public static function hostFromUrl($url)
     {
         $url = trim($url);
         if ($url === '') {

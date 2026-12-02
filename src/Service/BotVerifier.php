@@ -1,13 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Service;
-
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
-use Symfony\Component\Process\Process;
-use yii\base\Component;
-
 /**
  * DNS/WHOIS-проверка принадлежности IP поисковому роботу.
  *
@@ -20,19 +12,26 @@ use yii\base\Component;
  *
  * @package acme\webguard\Service
  */
+
+namespace acme\webguard\Service;
+
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
+use yii\base\Component;
+
 class BotVerifier extends Component
 {
     /** @var int Таймаут DNS-операции в секундах */
-    public int $dnsTimeout = 5;
+    public $dnsTimeout = 5;
 
     /** @var int Таймаут WHOIS-запроса в секундах */
-    public int $whoisTimeout = 10;
+    public $whoisTimeout = 10;
 
     /** @var string|null Путь к бинарю whois (null — искать в PATH) */
-    public ?string $whoisBinary = null;
+    public $whoisBinary;
 
     /** @var string[] Поля whois-вывода, содержащие доменную информацию */
-    public array $whoisDomainFields = [
+    public $whoisDomainFields = [
         'domain:', 'org-name:', 'descr:', 'netname:', 'origin:', 'mnt-by:',
         'organization:', 'custname:', 'netrange:',
     ];
@@ -44,9 +43,11 @@ class BotVerifier extends Component
      * прямое разрешение вернуло исходный IP, и имя содержит один из
      * разрешённых доменов поисковика.
      *
+     * @param string   $ip
      * @param string[] $allowedDomains
+     * @return bool
      */
-    public function dnsVerify(string $ip, array $allowedDomains): bool
+    public function dnsVerify($ip, array $allowedDomains)
     {
         if ($ip === '' || $allowedDomains === []) {
             return false;
@@ -75,10 +76,11 @@ class BotVerifier extends Component
     /**
      * Этап 2: WHOIS-фолбэк.
      *
+     * @param string   $ip
      * @param string[] $allowedDomains
      * @return bool|null true — подтверждён, false — фейк, null — WHOIS недоступен
      */
-    public function whoisVerify(string $ip, array $allowedDomains): ?bool
+    public function whoisVerify($ip, array $allowedDomains)
     {
         $output = $this->whois($ip);
 
@@ -95,7 +97,7 @@ class BotVerifier extends Component
             $domainLower = strtolower(trim((string) $domain));
 
             foreach ($domainLines as $line) {
-                if (str_contains($line, $domainLower)) {
+                if (strpos($line, $domainLower) !== false) {
                     return true;
                 }
             }
@@ -106,12 +108,15 @@ class BotVerifier extends Component
 
     /**
      * Обратное DNS-разрешение (gethostbyaddr с ограничением по времени).
+     *
+     * @param string $ip
+     * @return string|null
      */
-    public function reverseLookup(string $ip): ?string
+    public function reverseLookup($ip)
     {
         return $this->withTimeout(
             $this->dnsTimeout,
-            static function () use ($ip): ?string {
+            function () use ($ip) {
                 $hostname = @gethostbyaddr($ip);
 
                 return is_string($hostname) && $hostname !== '' ? $hostname : null;
@@ -121,12 +126,15 @@ class BotVerifier extends Component
 
     /**
      * Прямое DNS-разрешение имени (gethostbyname с ограничением по времени).
+     *
+     * @param string $hostname
+     * @return string|null
      */
-    public function forwardLookup(string $hostname): ?string
+    public function forwardLookup($hostname)
     {
         return $this->withTimeout(
             $this->dnsTimeout,
-            static function () use ($hostname): ?string {
+            function () use ($hostname) {
                 $resolved = @gethostbyname($hostname);
 
                 return is_string($resolved) && $resolved !== '' && $resolved !== $hostname ? $resolved : null;
@@ -136,8 +144,11 @@ class BotVerifier extends Component
 
     /**
      * Запускает whois и возвращает вывод (null — недоступен/ошибка/таймаут).
+     *
+     * @param string $ip
+     * @return string|null
      */
-    public function whois(string $ip): ?string
+    public function whois($ip)
     {
         // Проверяем доступность именно того бинаря, который будет запущен:
         // при whoisBinary = null это 'whois' из PATH.
@@ -145,15 +156,15 @@ class BotVerifier extends Component
             return null;
         }
 
-        $binary  = $this->whoisBinary ?? 'whois';
+        $binary  = $this->whoisBinary !== null ? $this->whoisBinary : 'whois';
         $process = new Process([$binary, $ip]);
         $process->setTimeout((float) $this->whoisTimeout);
 
         try {
             $process->run();
-        } catch (ProcessTimedOutException) {
+        } catch (ProcessTimedOutException $e) {
             return null;
-        } catch (\Throwable) {
+        } catch (\Exception $e) {
             return null;
         }
 
@@ -167,13 +178,19 @@ class BotVerifier extends Component
     /**
      * Извлекает из вывода whois строки с доменной информацией.
      *
+     * @param string $output
      * @return string[] Строки в нижнем регистре
      */
-    public function extractDomainLines(string $output): array
+    public function extractDomainLines($output)
     {
         $lines = [];
 
-        foreach (preg_split('/\r\n|\r|\n/', $output) ?: [] as $line) {
+        $split = preg_split('/\r\n|\r|\n/', $output);
+        if ($split === false) {
+            return [];
+        }
+
+        foreach ($split as $line) {
             $low = strtolower(trim($line));
             if ($low === '') {
                 continue;
@@ -181,14 +198,14 @@ class BotVerifier extends Component
 
             $isDomainField = false;
             foreach ($this->whoisDomainFields as $field) {
-                if (str_contains($low, $field)) {
+                if (strpos($low, $field) !== false) {
                     $isDomainField = true;
                     break;
                 }
             }
 
             // Строки с точкой — вероятный домен.
-            if ($isDomainField || str_contains($low, '.')) {
+            if ($isDomainField || strpos($low, '.') !== false) {
                 $lines[] = $low;
             }
         }
@@ -200,8 +217,9 @@ class BotVerifier extends Component
      * Доступен ли бинарь whois.
      *
      * @param string|null $binary Явный путь; null — искать 'whois' в PATH
+     * @return bool
      */
-    public static function isWhoisAvailable(?string $binary = null): bool
+    public static function isWhoisAvailable($binary = null)
     {
         if (!self::isExecAvailable()) {
             return false;
@@ -216,8 +234,10 @@ class BotVerifier extends Component
 
     /**
      * Проверяет, что exec() разрешён в конфигурации PHP.
+     *
+     * @return bool
      */
-    public static function isExecAvailable(): bool
+    public static function isExecAvailable()
     {
         if (!function_exists('exec')) {
             return false;
@@ -232,8 +252,11 @@ class BotVerifier extends Component
      * Ищет исполняемый файл в PATH.
      *
      * На Windows учитываются расширения из PATHEXT.
+     *
+     * @param string $name
+     * @return string|null
      */
-    protected static function findInPath(string $name): ?string
+    protected static function findInPath($name)
     {
         $path = (string) getenv('PATH');
         if ($path === '') {
@@ -272,11 +295,11 @@ class BotVerifier extends Component
      * ситуацию, когда guard исчерпает лимит всего запроса. Если PHP в
      * безопасном режиме и лимит не сбрасывается, вызов просто продолжается.
      *
-     * @template T
-     * @param callable():T $callback
-     * @return T|null
+     * @param int      $seconds
+     * @param callable $callback
+     * @return mixed
      */
-    protected function withTimeout(int $seconds, callable $callback): mixed
+    protected function withTimeout($seconds, callable $callback)
     {
         $previous = (int) ini_get('max_execution_time');
         @set_time_limit($seconds);

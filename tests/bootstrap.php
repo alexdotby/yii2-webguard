@@ -1,12 +1,10 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * Bootstrap для PHPUnit.
  *
- * Тесты уровня Support/* проверяют чистые функции и не требуют приложения,
- * поэтому здесь подключается только автозагрузчик Composer.
+ * Тесты уровня Support/* и Service/* проверяют чистые функции и не требуют
+ * приложения, поэтому здесь подключается только автозагрузчик Composer.
  *
  * Для интеграционных тестов (конвейер проверок, генерация nginx) нужен
  * загруженный Yii-контейнер — такие тесты подключают его самостоятельно
@@ -22,9 +20,9 @@ if (is_file($autoload)) {
 }
 
 // Fallback: PSR-4 автозагрузка без Composer (php tests/manual/run-tests.php).
-spl_autoload_register(static function (string $class): void {
+spl_autoload_register(function ($class) {
     $prefix = 'acme\\webguard\\';
-    if (!str_starts_with($class, $prefix)) {
+    if (strpos($class, $prefix) !== 0) {
         return;
     }
 

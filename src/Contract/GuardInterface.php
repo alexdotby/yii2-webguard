@@ -1,11 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
-namespace acme\webguard\Contract;
-
-use acme\webguard\Dto\RequestContext;
-
 /**
  * Контракт отдельной проверки конвейера WebGuard.
  *
@@ -13,7 +7,7 @@ use acme\webguard\Dto\RequestContext;
  * а блокировка выполнялась колбэками. Здесь контракт единый и
  * возвращает bool, чтобы конвейер мог отличить два исхода:
  *
- *   - guard прервал запрос (через Blocker — вызов `never` не возвращается);
+ *   - guard прервал запрос (через Blocker — внутри вызывается exit);
  *   - guard вернул `true`  — запрос разрешён, остальные проверки не нужны
  *     (так работает белый список);
  *   - guard вернул `false` — проверка пройдена, конвейер идёт дальше.
@@ -23,13 +17,19 @@ use acme\webguard\Dto\RequestContext;
  *
  * @package acme\webguard\Contract
  */
+
+namespace acme\webguard\Contract;
+
+use acme\webguard\Dto\RequestContext;
+
 interface GuardInterface
 {
     /**
      * Выполняет проверку.
      *
+     * @param RequestContext $ctx
      * @return bool true — запрос разрешён, конвейер останавливается;
      *              false — проверка пройдена, продолжаем следующие
      */
-    public function check(RequestContext $ctx): bool;
+    public function check(RequestContext $ctx);
 }
