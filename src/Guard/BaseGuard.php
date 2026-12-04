@@ -7,16 +7,16 @@
  * AdvancedWebGuardBaseGuard: колбэки из Joomla-версии больше не нужны,
  * зависимости приходят через конструктор.
  *
- * @package acme\webguard\Guard
+ * @package alexdotby\webguard\Guard
  */
 
-namespace acme\webguard\Guard;
+namespace alexdotby\webguard\Guard;
 
-use acme\webguard\Contract\GuardInterface;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Contract\GuardInterface;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
 use yii\base\Component;
 
 abstract class BaseGuard extends Component implements GuardInterface

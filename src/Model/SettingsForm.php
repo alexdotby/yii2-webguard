@@ -10,13 +10,13 @@
  *
  * В PHP 7.1 нет типизированных свойств, поэтому типы описываются в rules().
  *
- * @package acme\webguard\Model
+ * @package alexdotby\webguard\Model
  */
 
-namespace acme\webguard\Model;
+namespace alexdotby\webguard\Model;
 
-use acme\webguard\Guard\GeoblockGuard;
-use acme\webguard\Support\Ip;
+use alexdotby\webguard\Guard\GeoblockGuard;
+use alexdotby\webguard\Support\Ip;
 use yii\base\Model;
 
 class SettingsForm extends Model

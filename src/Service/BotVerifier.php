@@ -10,10 +10,10 @@
  *   - ошибки не «проглатываются» молча, а отдаются вызывающему коду
  *     как null (WHOIS недоступен), что соответствует поведению плагина.
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;

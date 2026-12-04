@@ -15,12 +15,12 @@
  * В тестовом окружении он возвращает управление, поэтому методы ниже не
  * помечены как «не возвращающие» и не используют exit() напрямую.
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
-use acme\webguard\Support\BlockHtml;
+use alexdotby\webguard\Support\BlockHtml;
 use Yii;
 use yii\base\Component;
 use yii\web\Response;

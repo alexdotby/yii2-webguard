@@ -7,12 +7,12 @@
  * (NginxConfigBuilder::urlMap), иначе PHP-guard и nginx будут блокировать
  * разные URL.
  *
- * @package acme\webguard\tests\Support
+ * @package alexdotby\webguard\tests\Support
  */
 
-namespace acme\webguard\tests\Support;
+namespace alexdotby\webguard\tests\Support;
 
-use acme\webguard\Support\UrlMatcher;
+use alexdotby\webguard\Support\UrlMatcher;
 use PHPUnit\Framework\TestCase;
 
 class UrlMatcherTest extends TestCase

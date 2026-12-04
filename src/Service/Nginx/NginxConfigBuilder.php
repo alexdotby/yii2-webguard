@@ -13,16 +13,16 @@
  *      директивы Plesk (уровень location{});
  *   3. статический HTML-файл страницы блокировки, который отдаётся rewrite'ом.
  *
- * @package acme\webguard\Service\Nginx
+ * @package alexdotby\webguard\Service\Nginx
  */
 
-namespace acme\webguard\Service\Nginx;
+namespace alexdotby\webguard\Service\Nginx;
 
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\BlockHtml;
-use acme\webguard\Support\Csv;
-use acme\webguard\Support\Tracking;
-use acme\webguard\Support\UrlMatcher;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\BlockHtml;
+use alexdotby\webguard\Support\Csv;
+use alexdotby\webguard\Support\Tracking;
+use alexdotby\webguard\Support\UrlMatcher;
 use Yii;
 use yii\base\Component;
 

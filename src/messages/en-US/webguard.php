@@ -3,7 +3,7 @@
 /**
  * Английские переводы WebGuard.
  *
- * @package acme\webguard
+ * @package alexdotby\webguard
  */
 
 return [

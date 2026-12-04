@@ -9,10 +9,10 @@
  *     что позволяет задавать пути вместе с query string;
  *   - шаблон с '*'  — полное совпадение маски (regex заякорен ^...$).
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class UrlMatcher
 {

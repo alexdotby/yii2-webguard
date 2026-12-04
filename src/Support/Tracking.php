@@ -8,10 +8,10 @@
  * и он автоматически попадёт и в ContextFactory, и в NginxConfigBuilder,
  * и в правила WhitelistGuard.
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class Tracking
 {

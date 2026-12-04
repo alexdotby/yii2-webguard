@@ -24,27 +24,27 @@
  * сконфигурированный здесь, не был бы тем же объектом, который пишет события
  * из guard'ов. Уже определённые пользователем сервисы не переопределяются.
  *
- * @package acme\webguard
+ * @package alexdotby\webguard
  */
 
-namespace acme\webguard;
+namespace alexdotby\webguard;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Factory\ContextFactory;
-use acme\webguard\Guard\BlacklistGuard;
-use acme\webguard\Guard\BotdetectGuard;
-use acme\webguard\Guard\GeoblockGuard;
-use acme\webguard\Guard\WhitelistGuard;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\BotVerifier;
-use acme\webguard\Service\BypassCookie;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Nginx\NginxSync;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Tracking;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Factory\ContextFactory;
+use alexdotby\webguard\Guard\BlacklistGuard;
+use alexdotby\webguard\Guard\BotdetectGuard;
+use alexdotby\webguard\Guard\GeoblockGuard;
+use alexdotby\webguard\Guard\WhitelistGuard;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BotCache;
+use alexdotby\webguard\Service\BotVerifier;
+use alexdotby\webguard\Service\BypassCookie;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
+use alexdotby\webguard\Service\Nginx\NginxSync;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\Tracking;
 use Yii;
 use yii\base\BootstrapInterface;
 use yii\base\Component;

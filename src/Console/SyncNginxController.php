@@ -12,13 +12,13 @@
  *   yii webguard/sync-nginx --files-only
  *   yii webguard/sync-nginx --dry-run  # показать конфиги, ничего не записывая
  *
- * @package acme\webguard\Console
+ * @package alexdotby\webguard\Console
  */
 
-namespace acme\webguard\Console;
+namespace alexdotby\webguard\Console;
 
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Nginx\NginxSync;
+use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
+use alexdotby\webguard\Service\Nginx\NginxSync;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;

@@ -11,12 +11,12 @@
  * приватными полями и геттерами: объект заполняется в конструкторе и больше
  * не меняется.
  *
- * @package acme\webguard\Dto
+ * @package alexdotby\webguard\Dto
  */
 
-namespace acme\webguard\Dto;
+namespace alexdotby\webguard\Dto;
 
-use acme\webguard\Support\Csv;
+use alexdotby\webguard\Support\Csv;
 
 final class RequestContext
 {

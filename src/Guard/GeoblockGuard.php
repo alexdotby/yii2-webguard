@@ -9,18 +9,18 @@
  * Пресеты стран вынесены в публичную константу — Settings использует их для
  * подстановки в geoblock_countries, как это делал конструктор плагина.
  *
- * @package acme\webguard\Guard
+ * @package alexdotby\webguard\Guard
  */
 
-namespace acme\webguard\Guard;
+namespace alexdotby\webguard\Guard;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\BotMatcher;
-use acme\webguard\Support\Csv;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\BotMatcher;
+use alexdotby\webguard\Support\Csv;
 
 class GeoblockGuard extends BaseGuard
 {

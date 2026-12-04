@@ -10,14 +10,14 @@
  *   - из админки — только запись файлов, без exec;
  *   - из события Settings::EVENT_AFTER_SAVE.
  *
- * @package acme\webguard\Service\Nginx
+ * @package alexdotby\webguard\Service\Nginx
  */
 
-namespace acme\webguard\Service\Nginx;
+namespace alexdotby\webguard\Service\Nginx;
 
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
 use Symfony\Component\Process\Process;
 use Yii;
 use yii\base\Component;

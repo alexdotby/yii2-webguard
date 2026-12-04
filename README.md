@@ -1,4 +1,4 @@
-# acme/yii2-webguard
+# alexdotby/yii2-webguard
 
 Комплексная защита Yii2-приложения: гео-блокировка, белый список
 (UTM / click-id / IP / Referrer / URL), чёрный список, обнаружение поддельных
@@ -34,13 +34,13 @@ PHP 7.2+ и 8.x — см. раздел «Совместимость с PHP 7.1»
 Версия пакета — **1.0.0** (совпадает с версией исходного Joomla-плагина).
 
 ```bash
-composer require acme/yii2-webguard:^1.0
+composer require alexdotby/yii2-webguard:^1.0
 ```
 
 Миграции:
 
 ```bash
-yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
+yii migrate --migrationPath=@vendor/alexdotby/yii2-webguard/src/migrations
 ```
 
 Создаются две таблицы:
@@ -59,14 +59,14 @@ yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
 
 ```php
 // config/web.php
-$webguard = require __DIR__ . '/../../vendor/acme/yii2-webguard/config/webguard.php';
+$webguard = require __DIR__ . '/../../vendor/alexdotby/yii2-webguard/config/webguard.php';
 
 return [
     'bootstrap' => ['webguard'],
 
     'components' => [
         'webguard' => [
-            'class' => \acme\webguard\Webguard::class,
+            'class' => \alexdotby\webguard\Webguard::class,
             'enabled' => true,
             'dryRun' => true,          // первый шаг выкатки: только логирование
         ],
@@ -80,7 +80,7 @@ return [
 
     'modules' => [
         'webguard' => [
-            'class' => \acme\webguard\Module\WebguardAdminModule::class,
+            'class' => \alexdotby\webguard\Module\WebguardAdminModule::class,
             'allowedRoles' => ['admin'],
         ],
     ],

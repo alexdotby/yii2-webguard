@@ -13,17 +13,17 @@
  * лишь обновляет файлы, а `nginx -t` и `nginx -s reload` делает консольная
  * команда `yii webguard/sync-nginx` (cron или вручную).
  *
- * @package acme\webguard\Module\Controller
+ * @package alexdotby\webguard\Module\Controller
  */
 
-namespace acme\webguard\Module\Controller;
+namespace alexdotby\webguard\Module\Controller;
 
-use acme\webguard\Model\SettingsForm;
-use acme\webguard\Model\WebguardLog;
-use acme\webguard\Module\WebguardAdminModule;
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Nginx\NginxSync;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Model\SettingsForm;
+use alexdotby\webguard\Model\WebguardLog;
+use alexdotby\webguard\Module\WebguardAdminModule;
+use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
+use alexdotby\webguard\Service\Nginx\NginxSync;
+use alexdotby\webguard\Service\Settings;
 use Yii;
 use yii\data\ActiveDataProvider;
 use yii\web\Controller;

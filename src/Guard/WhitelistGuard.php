@@ -7,22 +7,22 @@
  * методы, потому что главный конвейер вызывает их в разном порядке:
  * кука и URL проверяются отдельно от остальных правил (см. Webguard::guard()).
  *
- * @package acme\webguard\Guard
+ * @package alexdotby\webguard\Guard
  */
 
-namespace acme\webguard\Guard;
+namespace alexdotby\webguard\Guard;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BypassCookie;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Csv;
-use acme\webguard\Support\DomainMatcher;
-use acme\webguard\Support\Ip;
-use acme\webguard\Support\Tracking;
-use acme\webguard\Support\UrlMatcher;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BypassCookie;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\Csv;
+use alexdotby\webguard\Support\DomainMatcher;
+use alexdotby\webguard\Support\Ip;
+use alexdotby\webguard\Support\Tracking;
+use alexdotby\webguard\Support\UrlMatcher;
 
 class WhitelistGuard extends BaseGuard
 {

@@ -3,7 +3,7 @@
  * Форма настроек WebGuard.
  *
  * @var yii\web\View $this
- * @var acme\webguard\Model\SettingsForm $form
+ * @var alexdotby\webguard\Model\SettingsForm $form
  * @var string $snippet
  */
 

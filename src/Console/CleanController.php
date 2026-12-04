@@ -13,14 +13,14 @@
  *   yii webguard/clean --cache-only
  *   yii webguard/flush-bot-cache
  *
- * @package acme\webguard\Console
+ * @package alexdotby\webguard\Console
  */
 
-namespace acme\webguard\Console;
+namespace alexdotby\webguard\Console;
 
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Service\BotCache;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
 use Yii;
 use yii\caching\TagDependency;
 use yii\console\Controller;

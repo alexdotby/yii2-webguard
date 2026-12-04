@@ -7,12 +7,12 @@
  * Кэш в таблице больше не нужен — он переехал в Yii::$app->cache.
  *
  * Применение:
- *   yii migrate --migrationPath=@vendor/acme/yii2-webguard/src/migrations
+ *   yii migrate --migrationPath=@vendor/alexdotby/yii2-webguard/src/migrations
  *
- * @package acme\webguard\migrations
+ * @package alexdotby\webguard\migrations
  */
 
-namespace acme\webguard\migrations;
+namespace alexdotby\webguard\migrations;
 
 use yii\db\Migration;
 

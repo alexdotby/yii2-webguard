@@ -6,10 +6,10 @@
  * Перенос AdvancedWebGuardUtils::buildBlockHtml()/getHttpStatusLine()/
  * buildBlockHtmlNginx() в виде чистых функций.
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class BlockHtml
 {

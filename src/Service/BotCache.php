@@ -12,10 +12,10 @@
  * Все записи помечены тегом CACHE_TAG, поэтому смена списка ботов
  * инвалидирует их одним вызовом (аналог purgeNamespace('bot_')).
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
 use Yii;
 use yii\base\Component;

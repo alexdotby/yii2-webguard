@@ -21,7 +21,7 @@ if (is_file($autoload)) {
 
 // Fallback: PSR-4 автозагрузка без Composer (php tests/manual/run-tests.php).
 spl_autoload_register(function ($class) {
-    $prefix = 'acme\\webguard\\';
+    $prefix = 'alexdotby\\webguard\\';
     if (strpos($class, $prefix) !== 0) {
         return;
     }

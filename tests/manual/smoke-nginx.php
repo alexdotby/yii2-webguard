@@ -13,7 +13,7 @@
 require __DIR__ . '/yii-stubs.php';
 
 spl_autoload_register(function ($class) {
-    $prefix = 'acme\\webguard\\';
+    $prefix = 'alexdotby\\webguard\\';
     if (strpos($class, $prefix) !== 0) {
         return;
     }
@@ -26,8 +26,8 @@ spl_autoload_register(function ($class) {
     }
 });
 
-use acme\webguard\Service\Nginx\NginxConfigBuilder;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
+use alexdotby\webguard\Service\Settings;
 
 $defaults = require dirname(__DIR__, 2) . '/config/webguard.php';
 

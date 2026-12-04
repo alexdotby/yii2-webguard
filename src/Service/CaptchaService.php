@@ -13,14 +13,14 @@
  * установленная в том же ответе, нестабильно доходит до браузера
  * (SameSite=Lax + 302).
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Factory\ContextFactory;
-use acme\webguard\Support\Tracking;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Factory\ContextFactory;
+use alexdotby\webguard\Support\Tracking;
 use Yii;
 use yii\base\Component;
 use yii\helpers\Json;

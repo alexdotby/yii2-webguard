@@ -20,14 +20,23 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def find_php():
-    """Ищет php.exe целевой версии: сначала переменная окружения, потом temp."""
+    """Ищет php.exe целевой версии.
+
+    Порядок: переменная окружения WEBGUARD_PHP71, затем типовые места —
+    рядом с проектом (.php71) и во временной папке.
+    """
     env = os.environ.get('WEBGUARD_PHP71')
     if env and Path(env).is_file():
         return Path(env)
 
+    temp = Path(tempfile.gettempdir())
+
     for candidate in (
-        Path(tempfile.gettempdir()) / 'php71' / 'php.exe',
-        Path(tempfile.gettempdir()) / 'wgphp' / 'php.exe',
+        ROOT / '.php71' / 'php.exe',
+        ROOT.parent / '.php71' / 'php.exe',
+        temp / 'php71' / 'php.exe',
+        Path(r'C:\Users\admin\AppData\Local\Temp\php71\php.exe'),
+        temp / 'wgphp' / 'php.exe',
     ):
         if candidate.is_file():
             return candidate

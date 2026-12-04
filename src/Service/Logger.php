@@ -10,14 +10,14 @@
  * Карта флагов по префиксу события перенесена 1:1: GEO/FAK/BOT/WHI/BLA —
  * настраиваемые, CAP/SYN — всегда, INF — по флагу, всё прочее (ERROR) — всегда.
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Model\WebguardLog;
-use acme\webguard\Support\Csv;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Model\WebguardLog;
+use alexdotby\webguard\Support\Csv;
 use Yii;
 use yii\base\Component;
 use yii\helpers\Json;

@@ -15,12 +15,12 @@
  * Возврат bool вместо void принципиален для WhitelistGuard: правило белого
  * списка — это не «ничего не произошло», а решение пропустить запрос.
  *
- * @package acme\webguard\Contract
+ * @package alexdotby\webguard\Contract
  */
 
-namespace acme\webguard\Contract;
+namespace alexdotby\webguard\Contract;
 
-use acme\webguard\Dto\RequestContext;
+use alexdotby\webguard\Dto\RequestContext;
 
 interface GuardInterface
 {

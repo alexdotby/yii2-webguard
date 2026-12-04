@@ -20,7 +20,7 @@
 require __DIR__ . '/yii-stubs.php';
 
 spl_autoload_register(function ($class) {
-    $prefix = 'acme\\webguard\\';
+    $prefix = 'alexdotby\\webguard\\';
     if (strpos($class, $prefix) !== 0) {
         return;
     }
@@ -33,14 +33,14 @@ spl_autoload_register(function ($class) {
     }
 });
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Guard\BlacklistGuard;
-use acme\webguard\Guard\GeoblockGuard;
-use acme\webguard\Guard\WhitelistGuard;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BypassCookie;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Guard\BlacklistGuard;
+use alexdotby\webguard\Guard\GeoblockGuard;
+use alexdotby\webguard\Guard\WhitelistGuard;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BypassCookie;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
 
 /**
  * Блокировка «прерывает» выполнение этим исключением.

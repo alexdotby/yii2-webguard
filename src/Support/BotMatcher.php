@@ -8,10 +8,10 @@
  * BotdetectGuard и Logger'у (в Joomla это было реализовано дважды:
  * цикл в Geoblock и отдельный цикл в Botdetect).
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class BotMatcher
 {

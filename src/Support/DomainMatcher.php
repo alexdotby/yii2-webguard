@@ -8,10 +8,10 @@
  *   - wildcard:          *.example.com (только поддомены, сам домен — нет)
  *   - частичный домен:   yandex → yandex.ru, yandex.com, sub.yandex.kz
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class DomainMatcher
 {

@@ -3,12 +3,12 @@
 /**
  * Тесты проверки IP/CIDR — семантика 1:1 с AdvancedWebGuardUtils::ipInCidr().
  *
- * @package acme\webguard\tests\Support
+ * @package alexdotby\webguard\tests\Support
  */
 
-namespace acme\webguard\tests\Support;
+namespace alexdotby\webguard\tests\Support;
 
-use acme\webguard\Support\Ip;
+use alexdotby\webguard\Support\Ip;
 use PHPUnit\Framework\TestCase;
 
 class IpTest extends TestCase

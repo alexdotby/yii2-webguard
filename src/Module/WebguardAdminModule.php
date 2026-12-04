@@ -11,15 +11,15 @@
  * Подключение:
  *   'modules' => [
  *       'webguard' => [
- *           'class' => \acme\webguard\Module\WebguardAdminModule::class,
+ *           'class' => \alexdotby\webguard\Module\WebguardAdminModule::class,
  *           'allowedRoles' => ['admin'],
  *       ],
  *   ],
  *
- * @package acme\webguard\Module
+ * @package alexdotby\webguard\Module
  */
 
-namespace acme\webguard\Module;
+namespace alexdotby\webguard\Module;
 
 use Yii;
 use yii\base\Module as BaseModule;

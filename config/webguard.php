@@ -14,14 +14,14 @@
  *   'params' => ['webguard' => require __DIR__ . '/webguard.php'],
  *
  * Значения можно переопределять в админке (таблица webguard_setting) —
- * см. acme\webguard\Service\Settings::$dbOverrides.
+ * см. alexdotby\webguard\Service\Settings::$dbOverrides.
  *
  * ВАЖНО (PHP 7.1): многострочные значения заданы heredoc-синтаксисом, а
  * закрывающий маркер не может стоять в одной строке с запятой — поэтому
  * значения сначала присваиваются переменным, а уже они попадают в массив.
  * Гибкий heredoc (с отступом у маркера) и запятая после маркера — PHP 7.3+.
  *
- * @package acme\webguard
+ * @package alexdotby\webguard
  */
 
 $blockPageTemplate = <<<'HTML'

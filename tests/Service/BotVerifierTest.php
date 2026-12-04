@@ -11,12 +11,12 @@
  * закрывающий маркер не может стоять в одной строке с запятой — гибкий
  * heredoc и запятая после маркера появились только в PHP 7.3.
  *
- * @package acme\webguard\tests\Service
+ * @package alexdotby\webguard\tests\Service
  */
 
-namespace acme\webguard\tests\Service;
+namespace alexdotby\webguard\tests\Service;
 
-use acme\webguard\Service\BotVerifier;
+use alexdotby\webguard\Service\BotVerifier;
 use PHPUnit\Framework\TestCase;
 
 class BotVerifierTest extends TestCase

@@ -12,12 +12,12 @@
  * сохранение настроек одной инвалидацией сбрасывает и значения, и все
  * производные кэши (боты, гео).
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
-use acme\webguard\Guard\GeoblockGuard;
+use alexdotby\webguard\Guard\GeoblockGuard;
 use Yii;
 use yii\base\Component;
 use yii\base\InvalidConfigException;

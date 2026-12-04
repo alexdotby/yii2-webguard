@@ -17,10 +17,10 @@
  * @property string|null $data
  * @property string      $created_at
  *
- * @package acme\webguard\Model
+ * @package alexdotby\webguard\Model
  */
 
-namespace acme\webguard\Model;
+namespace alexdotby\webguard\Model;
 
 use yii\db\ActiveRecord;
 

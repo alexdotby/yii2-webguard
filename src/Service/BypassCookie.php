@@ -11,12 +11,12 @@
  *   1. посетитель пришёл с UTM/click-id или с доверенного referrer'а;
  *   2. посетитель успешно прошёл SmartCaptcha.
  *
- * @package acme\webguard\Service
+ * @package alexdotby\webguard\Service
  */
 
-namespace acme\webguard\Service;
+namespace alexdotby\webguard\Service;
 
-use acme\webguard\Support\Tracking;
+use alexdotby\webguard\Support\Tracking;
 use Yii;
 use yii\base\Component;
 use yii\web\Cookie;

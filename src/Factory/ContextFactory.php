@@ -8,14 +8,14 @@
  * поэтому корректно работают прокси-заголовки при настроенном
  * Request::$trustedHosts и ipHeaders.
  *
- * @package acme\webguard\Factory
+ * @package alexdotby\webguard\Factory
  */
 
-namespace acme\webguard\Factory;
+namespace alexdotby\webguard\Factory;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\Tracking;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\Tracking;
 use Yii;
 use yii\base\InvalidConfigException;
 use yii\web\Request;

@@ -7,10 +7,10 @@
  * поддерживаются IPv4 и IPv6, несовпадение семейств адресов → false,
  * битые значения → false (без исключений и warning'ов).
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class Ip
 {

@@ -13,20 +13,20 @@
  *   4. результат кэшируется с TTL по состоянию (см. BotCache);
  *   5. страны из botdetect_country_bypass пропускаются.
  *
- * @package acme\webguard\Guard
+ * @package alexdotby\webguard\Guard
  */
 
-namespace acme\webguard\Guard;
+namespace alexdotby\webguard\Guard;
 
-use acme\webguard\Dto\RequestContext;
-use acme\webguard\Service\Blocker;
-use acme\webguard\Service\BotCache;
-use acme\webguard\Service\BotVerifier;
-use acme\webguard\Service\CaptchaService;
-use acme\webguard\Service\Logger;
-use acme\webguard\Service\Settings;
-use acme\webguard\Support\BotMatcher;
-use acme\webguard\Support\Csv;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BotCache;
+use alexdotby\webguard\Service\BotVerifier;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\BotMatcher;
+use alexdotby\webguard\Support\Csv;
 
 class BotdetectGuard extends BaseGuard
 {

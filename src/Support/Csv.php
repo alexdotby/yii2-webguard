@@ -6,10 +6,10 @@
  * Замена AdvancedWebGuardUtils::parseCsv()/parseMultiline()/parseKnownBots().
  * Все методы чистые и статические — легко тестируются.
  *
- * @package acme\webguard\Support
+ * @package alexdotby\webguard\Support
  */
 
-namespace acme\webguard\Support;
+namespace alexdotby\webguard\Support;
 
 final class Csv
 {

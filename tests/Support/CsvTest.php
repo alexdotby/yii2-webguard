@@ -3,12 +3,12 @@
 /**
  * Тесты разбора строк настроек.
  *
- * @package acme\webguard\tests\Support
+ * @package alexdotby\webguard\tests\Support
  */
 
-namespace acme\webguard\tests\Support;
+namespace alexdotby\webguard\tests\Support;
 
-use acme\webguard\Support\Csv;
+use alexdotby\webguard\Support\Csv;
 use PHPUnit\Framework\TestCase;
 
 class CsvTest extends TestCase

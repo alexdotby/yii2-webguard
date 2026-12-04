@@ -19,7 +19,7 @@ if (!class_exists('yii\base\Component')) {
 }
 
 spl_autoload_register(function ($class) {
-    $prefix = 'acme\\webguard\\';
+    $prefix = 'alexdotby\\webguard\\';
     if (strpos($class, $prefix) !== 0) {
         return;
     }
@@ -50,7 +50,7 @@ foreach ($files as $file) {
 
     // Namespace выводится из имени каталога: tests/Support → ...\tests\Support,
     // tests/Service → ...\tests\Service.
-    $class = 'acme\\webguard\\tests\\' . basename(dirname($file)) . '\\' . basename($file, '.php');
+    $class = 'alexdotby\\webguard\\tests\\' . basename(dirname($file)) . '\\' . basename($file, '.php');
 
     if (!class_exists($class)) {
         echo "SKIP  {$class} (класс не найден)\n";
