@@ -18,14 +18,32 @@ PHP 7.2+ и 8.x — см. раздел «Совместимость с PHP 7.1»
 | Компонент | Версия | Почему именно она |
 |---|---|---|
 | PHP | **7.1.33** | целевая платформа |
-| yiisoft/yii2 | `~2.0.49.4` | последняя ветка с `php >=5.4.0`; 2.0.51+ требует 7.3, 2.0.55 — 7.4 |
+| yiisoft/yii2 | `^2.0.13` | проверено на 2.0.13, 2.0.18 и 2.0.49.4; 2.0.51+ требует 7.3, 2.0.55 — 7.4 |
 | yiisoft/yii2-httpclient | `^2.0.16` | 2.0.17 требует PHP 7.4 |
 | symfony/process | `^4.4.44` | ветка 4.4 совместима с 7.1.3+; 5.x требует 7.2.5 |
 | phpunit/phpunit | `^7.5.20` (dev) | 8.x требует 7.2 |
 
-В `composer.json` задан `config.platform.php = 7.1.33`: composer подбирает
-пакеты так, как если бы установка шла на целевом PHP, даже если локально
-стоит более новый интерпретатор.
+**Почему `^2.0.13`, а не `~2.0.49.4`.** Constraint выбран по результатам
+диагностики исходников, а не «на глаз». Все API, которые использует пакет
+(`Request::$ipHeaders`, `Request::$trustedHosts`, `Container::setSingleton`,
+`TagDependency::invalidate`, `Migration::createTable`, `getModule/setModule`,
+`Yii::$app->getCache()` и остальные), присутствуют уже в 2.0.13. Единственное
+расхождение — `yii\web\Cookie::$sameSite`, появившийся только в **2.0.21**
+(CHANGELOG: Enh #17353, затем #18006 и #18535). Поэтому `BypassCookie` не
+обращается к `Cookie::SAME_SITE_LAX` в объявлении свойства, а проверяет
+поддержку в рантайме и при необходимости формирует `Set-Cookie` вручную —
+как это делал исходный Joomla-плагин.
+
+Проверено на реальных зависимостях:
+
+| Версия Yii | Проверка |
+|---|---|
+| 2.0.18 | полный прогон: автозагрузка, cookie, bootstrap, i18n, миграции на sqlite |
+| 2.0.49.4 | статическая сверка API по исходникам |
+| 2.0.13 | статическая сверка API по исходникам |
+
+Если сайт уже на 2.0.49.x — можно оставить `^2.0.13`, ограничение не мешает.
+Если нужна жёсткая привязка, укажите `^2.0.49` явно: пакет работает и так, и так.
 
 ---
 
@@ -33,8 +51,47 @@ PHP 7.2+ и 8.x — см. раздел «Совместимость с PHP 7.1»
 
 Версия пакета — **1.0.0** (совпадает с версией исходного Joomla-плагина).
 
+### Если пакет опубликован на Packagist
+
 ```bash
 composer require alexdotby/yii2-webguard:^1.0
+```
+
+### Если пакет ставится из git (без Packagist)
+
+Добавьте VCS-репозиторий и запросите стабильную версию — для этого в
+репозитории должен быть тег (например `v1.0.0`):
+
+```json
+{
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/alexdotby/yii2-webguard.git"
+        }
+    ],
+    "require": {
+        "alexdotby/yii2-webguard": "^1.0"
+    }
+}
+```
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+composer require alexdotby/yii2-webguard:^1.0
+```
+
+Без тега Composer возьмёт ветку `dev-master`, и для неё потребуется
+`"minimum-stability": "dev"` — для рабочего сайта это нежелательно.
+
+При локальной разработке удобен `path`-репозиторий:
+
+```json
+{
+    "repositories": [
+        { "type": "path", "url": "../yii2-webguard", "options": { "symlink": true } }
+    ]
+}
 ```
 
 Миграции:
@@ -52,6 +109,22 @@ yii migrate --migrationPath=@vendor/alexdotby/yii2-webguard/src/migrations
 
 Самописная таблица кэша из Joomla-версии (`#__advanced_webguard_cache`)
 не нужна — её роль выполняет `Yii::$app->cache`.
+
+### Про `config.platform.php`
+
+В пакете этот параметр **намеренно отсутствует**: Composer читает
+`config.platform` только из корневого `composer.json` проекта, поэтому
+в пакете он ни на что не влияет. Если ваш сайт работает на PHP 7.1,
+а локально стоит более новый интерпретатор, задайте платформу
+в корневом `composer.json` **сайта**:
+
+```json
+{
+    "config": {
+        "platform": { "php": "7.1.33" }
+    }
+}
+```
 
 ---
 
@@ -196,6 +269,54 @@ yii webguard/flush-bot-cache       # сбросить кэш проверок б
 В Joomla-версии очистка выполнялась вероятностно (`mt_rand(1, 100) === 1`)
 прямо в запросе пользователя. Здесь это консольная команда в cron.
 
+### Консольные команды и config/console.php
+
+Команды `webguard/clean` и `webguard/sync-nginx` — это контроллеры
+`alexdotby\webguard\Console\*`, поэтому им нужен модуль с правильным
+`controllerNamespace`. В web-приложении под идентификатором `webguard`
+живёт **другой** модуль — админка `WebguardAdminModule`, и держать оба
+в одном общем конфиге нельзя: web-конфиг подхватил бы консольный модуль
+и наоборот.
+
+Пакет регистрирует консольный модуль сам, если он не объявлен в конфиге
+(см. `Webguard::registerConsoleModule()`), поэтому команды работают сразу.
+Явное объявление надёжнее — оно не зависит от порядка инициализации:
+
+```php
+// config/console.php
+return [
+    'id' => 'app-console',
+    'bootstrap' => ['webguard'],
+
+    'components' => [
+        'webguard' => ['class' => \alexdotby\webguard\Webguard::class],
+    ],
+
+    'modules' => [
+        // В console-конфиге — обычный yii\base\Module с консольным namespace.
+        'webguard' => [
+            'class' => \yii\base\Module::class,
+            'controllerNamespace' => 'alexdotby\\webguard\\Console',
+        ],
+    ],
+];
+```
+
+В web-конфиге под тем же именем — админка:
+
+```php
+// config/web.php
+'modules' => [
+    'webguard' => [
+        'class' => \alexdotby\webguard\Module\WebguardAdminModule::class,
+        'allowedRoles' => ['admin'],
+    ],
+],
+```
+
+⚠️ Если объявить консольный модуль в web-конфиге (или наоборот), команды
+перестанут находиться: Yii будет искать контроллеры по чужому namespace.
+
 ---
 
 ## 8. Структура
@@ -233,8 +354,28 @@ yii2-webguard/
    ├─ Console/SyncNginxController.php, Console/CleanController.php
    ├─ Module/                       # админка: настройки, журнал, sync
    ├─ migrations/
-   └─ messages/{ru-RU,en-US}/webguard.php
+   └─ messages/{ru-RU,en-US}/alexdotby/webguard.php   # см. i18n ниже
 ```
+
+### i18n
+
+Категория переводов — `alexdotby/webguard`. `PhpMessageSource` строит путь
+как `<basePath>/<lang>/<категория>.php`, поэтому файлы лежат вложенно:
+`src/messages/ru-RU/alexdotby/webguard.php`.
+
+Источник регистрируется автоматически в `Webguard::registerTranslations()`
+(документация `yii\i18n\I18N::$translations` прямо предусматривает это для
+расширений), так что `Yii::t('alexdotby/webguard', ...)` работает сразу.
+Если приложение уже настроило эту категорию, она не переопределяется.
+
+Использование в своём коде:
+
+```php
+echo Yii::t('alexdotby/webguard', 'Или подтвердите, что вы не робот:');
+```
+
+Добавление языка — положить файл `src/messages/<lang>/alexdotby/webguard.php`
+с массивом `['оригинал' => 'перевод']`.
 
 ### Контракт guard'а
 

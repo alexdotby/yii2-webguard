@@ -1,0 +1,17 @@
+# Composer
+/vendor/
+composer.lock
+
+# PHPUnit
+/.phpunit.cache/
+/phpunit.xml
+.phpunit.result.cache
+
+# IDE
+/.idea/
+/.vscode/
+*.sublime-*
+
+# ОС
+.DS_Store
+Thumbs.db

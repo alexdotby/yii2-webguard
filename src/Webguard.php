@@ -48,6 +48,8 @@ use alexdotby\webguard\Support\Tracking;
 use Yii;
 use yii\base\BootstrapInterface;
 use yii\base\Component;
+use yii\base\Module as BaseModule;
+use yii\console\Application as ConsoleApplication;
 use yii\httpclient\Client;
 use yii\web\Application as WebApplication;
 use yii\web\Request;
@@ -81,10 +83,115 @@ class Webguard extends Component implements BootstrapInterface
         // Сервисы нужны и web-, и console-приложению (консольные команды
         // webguard/sync-nginx и webguard/clean работают через тот же контейнер).
         $this->registerServices();
+        $this->registerTranslations($app);
 
         if ($app instanceof WebApplication) {
             $app->on(WebApplication::EVENT_BEFORE_REQUEST, [$this, 'guard']);
+        } elseif ($app instanceof ConsoleApplication) {
+            $this->registerConsoleModule($app);
         }
+    }
+
+    /**
+     * Регистрирует переводы пакета в компоненте i18n приложения.
+     *
+     * Без этого вызов Yii::t('alexdotby/webguard', ...) не находит источник и
+     * возвращает исходную строку: файлы src/messages остались бы мёртвым грузом.
+     * Документация yii\i18n\I18N::$translations прямо предусматривает такое
+     * расширение со стороны пакетов.
+     *
+     * Категория со слэшем превращается PhpMessageSource в путь
+     * '<basePath>/<lang>/alexdotby/webguard.php', поэтому файлы переводов лежат
+     * во вложенной папке messages/<lang>/alexdotby/webguard.php.
+     *
+     * Если приложение уже настроило эту категорию, она не переопределяется.
+     *
+     * @param \yii\base\Application $app
+     * @return void
+     */
+    protected function registerTranslations($app)
+    {
+        if (!$app->has('i18n')) {
+            return;
+        }
+
+        $i18n = $app->get('i18n');
+
+        if (!$i18n instanceof \yii\i18n\I18N) {
+            return;
+        }
+
+        $category = CaptchaService::MESSAGE_CATEGORY;
+
+        // Не переопределяем настройку приложения, если она уже задана.
+        if (is_array($i18n->translations) && isset($i18n->translations[$category])) {
+            return;
+        }
+
+        $i18n->translations[$category] = [
+            'class' => 'yii\i18n\PhpMessageSource',
+            'basePath' => dirname(__DIR__) . '/src/messages',
+            'sourceLanguage' => 'ru-RU',
+        ];
+    }
+
+    /**
+     * Определяет дефолты настроек.
+     *
+     * Приоритет источников:
+     *   1. params['webguard'] в конфиге приложения (рекомендуется, даёт
+     *      возможность переопределять значения в config/web.php);
+     *   2. config/webguard.php самого пакета — чтобы расширение работало
+     *      «из коробки», без обязательного копирования настроек в приложение.
+     *
+     * Без этого fallback подключение пакета без секции params приводило бы
+     * к InvalidConfigException из Settings::init() («$defaults не заполнен»).
+     *
+     * @return array<string, mixed>
+     */
+    protected function resolveDefaults()
+    {
+        $defaults = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : [];
+
+        if ($defaults === []) {
+            $fallback = dirname(__DIR__) . '/config/webguard.php';
+            if (is_file($fallback)) {
+                $loaded = require $fallback;
+                if (is_array($loaded)) {
+                    $defaults = $loaded;
+                }
+            }
+        }
+
+        return $defaults;
+    }
+
+    /**
+     * Регистрирует модуль с консольными командами.
+     *
+     * В web-приложении под идентификатором 'webguard' живёт админ-модуль
+     * (WebguardAdminModule), а в консольном нужен обычный yii\base\Module
+     * с controllerNamespace, указывающим на Console-контроллеры. Это РАЗНЫЕ
+     * модули, поэтому держать оба в одном общем конфиге нельзя: web-конфиг
+     * подхватил бы консольный модуль и наоборот.
+     *
+     * Авторегистрация избавляет от обязательной правки config/console.php,
+     * но она выполняется только если модуль ещё не объявлен в конфиге —
+     * явная настройка всегда имеет приоритет.
+     *
+     * @param ConsoleApplication $app
+     * @return void
+     */
+    protected function registerConsoleModule(ConsoleApplication $app)
+    {
+        if ($app->getModule('webguard') !== null) {
+            return; // модуль объявлен в конфиге приложения — не переопределяем
+        }
+
+        $app->setModule('webguard', [
+            'class' => BaseModule::class,
+            'controllerNamespace' => __NAMESPACE__ . '\\Console',
+        ]);
     }
 
     /**
@@ -106,10 +213,8 @@ class Webguard extends Component implements BootstrapInterface
         };
 
         $register(Settings::class, function () {
-            $defaults = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : [];
-
             return new Settings([
-                'defaults' => $defaults,
+                'defaults' => $this->resolveDefaults(),
                 'dbOverrides' => true,
             ]);
         });

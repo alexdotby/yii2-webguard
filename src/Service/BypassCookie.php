@@ -11,6 +11,13 @@
  *   1. посетитель пришёл с UTM/click-id или с доверенного referrer'а;
  *   2. посетитель успешно прошёл SmartCaptcha.
  *
+ * СОВМЕСТИМОСТЬ: поддержка SameSite в yii\web\Cookie появилась только в
+ * yii2 2.0.21 (CHANGELOG: Enh #17353). Более ранние версии играют роль
+ * «чёрного ящика», который молча теряет свойство и отдаёт Set-Cookie без
+ * SameSite, поэтому там заголовок формируется вручную — как это делал
+ * исходный Joomla-плагин. Проверка выполняется по факту (property_exists),
+ * а не по номеру версии.
+ *
  * @package alexdotby\webguard\Service
  */
 
@@ -32,8 +39,18 @@ class BypassCookie extends Component
     /** @var bool Ставить Secure только при HTTPS */
     public $secureOnly = true;
 
-    /** @var string SameSite-политика. Lax обязателен: с Strict кука не отправится при внешнем переходе */
-    public $sameSite = Cookie::SAME_SITE_LAX;
+    /**
+     * @var string SameSite-политика.
+     *
+     * Значение задано ЛИТЕРАЛОМ, а не через Cookie::SAME_SITE_LAX: эта
+     * константа есть только с yii2 2.0.21, и обращение к ней в объявлении
+     * свойства уронило бы приложение на 2.0.13–2.0.18 с
+     * «Undefined class constant».
+     *
+     * Lax обязателен: со Strict кука не отправится при внешнем переходе,
+     * а именно по внешним переходам и работают UTM-метки.
+     */
+    public $sameSite = 'Lax';
 
     /** @var string Путь */
     public $path = '/';
@@ -65,15 +82,63 @@ class BypassCookie extends Component
     {
         $secure = $this->secureOnly ? $this->isHttps() : false;
 
-        Yii::$app->getResponse()->cookies->add(new Cookie([
-            'name' => $this->name,
-            'value' => '1',
-            'expire' => time() + $this->ttl,
-            'path' => $this->path,
-            'secure' => $secure,
-            'httpOnly' => $this->httpOnly,
-            'sameSite' => $this->sameSite,
-        ]));
+        if ($this->supportsSameSite()) {
+            Yii::$app->getResponse()->cookies->add(new Cookie([
+                'name' => $this->name,
+                'value' => '1',
+                'expire' => time() + $this->ttl,
+                'path' => $this->path,
+                'secure' => $secure,
+                'httpOnly' => $this->httpOnly,
+                'sameSite' => $this->sameSite,
+            ]));
+
+            return;
+        }
+
+        // yii2 < 2.0.21: SameSite в Cookie отсутствует, формируем заголовок сами.
+        Yii::$app->getResponse()->headers->add('Set-Cookie', $this->buildSetCookieHeader($secure));
+    }
+
+    /**
+     * Поддерживает ли установленный yii\web\Cookie политику SameSite.
+     *
+     * @return bool
+     */
+    public function supportsSameSite()
+    {
+        return property_exists(Cookie::class, 'sameSite');
+    }
+
+    /**
+     * Заголовок Set-Cookie для версий Yii без поддержки SameSite.
+     *
+     * Повторяет формат из AdvancedWebGuardUtils::setBypassCookie().
+     *
+     * @param bool $secure
+     * @return string
+     */
+    protected function buildSetCookieHeader($secure)
+    {
+        $header = $this->name . '=1; Path=' . $this->path;
+
+        if ($this->httpOnly) {
+            $header .= '; HttpOnly';
+        }
+
+        if ($this->ttl > 0) {
+            $header .= '; Max-Age=' . $this->ttl;
+        }
+
+        if ($secure) {
+            $header .= '; Secure';
+        }
+
+        if ($this->sameSite !== '') {
+            $header .= '; SameSite=' . $this->sameSite;
+        }
+
+        return $header;
     }
 
     /**

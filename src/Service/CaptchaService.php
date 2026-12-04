@@ -29,6 +29,9 @@ use yii\web\View;
 
 class CaptchaService extends Component
 {
+    /** @var string Категория переводов пакета (см. registerTranslations в Webguard) */
+    const MESSAGE_CATEGORY = 'alexdotby/webguard';
+
     /** @var string Эндпоинт верификации токена */
     const VERIFY_URL = 'https://smartcaptcha.yandexcloud.net/validate';
 
@@ -166,7 +169,7 @@ class CaptchaService extends Component
         $inv     = $invisible ? 'true' : 'false';
 
         return '<script src="' . self::SCRIPT_URL . '?render=onload&onload=' . $callbackName . '" defer></script>' . "\n"
-            . '<p>' . Yii::t('webguard', 'Или подтвердите, что вы не робот:') . '</p>' . "\n"
+            . '<p>' . Yii::t(self::MESSAGE_CATEGORY, 'Или подтвердите, что вы не робот:') . '</p>' . "\n"
             . '<div id="' . self::CONTAINER_ID . '"></div>' . "\n"
             . '<script>' . "\n"
             . 'function ' . $callbackName . '() {' . "\n"
