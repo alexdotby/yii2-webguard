@@ -7,6 +7,9 @@ composer.lock
 /phpunit.xml
 .phpunit.result.cache
 
+# Артефакты smoke-прогонов (генерируются tests/manual/*.php)
+/tests/manual/out/
+
 # IDE
 /.idea/
 /.vscode/

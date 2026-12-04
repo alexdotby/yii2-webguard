@@ -19,7 +19,7 @@
     "require": {
         "php": ">=7.1.33",
         "yiisoft/yii2": "^2.0.13",
-        "yiisoft/yii2-httpclient": "^2.0.16",
+        "yiisoft/yii2-httpclient": "^2.0.6",
         "symfony/process": "^4.4.44"
     },
     "require-dev": {

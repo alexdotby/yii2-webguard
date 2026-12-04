@@ -239,8 +239,11 @@ class CaptchaService extends Component
                 ->setOptions(['timeout' => $timeout])
                 ->send();
 
-            if (!$response->isOk) {
-                $this->logger->event('CAPTCHA_FAIL', 'SmartCaptcha API returned status ' . $response->statusCode);
+            if (!$this->isSuccessfulResponse($response)) {
+                $this->logger->event(
+                    'CAPTCHA_FAIL',
+                    'SmartCaptcha API returned status ' . $response->getStatusCode()
+                );
 
                 return false;
             }
@@ -266,6 +269,25 @@ class CaptchaService extends Component
 
             return false;
         }
+    }
+
+    /**
+     * Успешен ли HTTP-ответ (любой 2xx).
+     *
+     * Намеренно НЕ используется $response->isOk: до yii2-httpclient 2.0.16
+     * он реализован как strncmp('20', $statusCode, 2), то есть считает
+     * успешными только 200–209, а 201/202/204 и прочие 2xx — ошибкой
+     * (bug #240, исправлен в 2.0.16). Своя проверка по диапазону делает
+     * пакет независимым от версии httpclient и снимает требование ^2.0.16.
+     *
+     * @param \yii\httpclient\Response $response
+     * @return bool
+     */
+    protected function isSuccessfulResponse($response)
+    {
+        $statusCode = (int) $response->getStatusCode();
+
+        return $statusCode >= 200 && $statusCode < 300;
     }
 
     /**
