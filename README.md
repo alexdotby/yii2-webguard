@@ -320,6 +320,13 @@ return [
 ];
 ```
 
+**Оба пункта обязательны.** Если объявить только модуль (как иногда делают
+для консоли), `bootstrap => ['webguard']` найдёт **модуль**, а не компонент:
+`yii\base\Application::bootstrap()` проверяет сначала `has()` (компонент),
+и лишь затем `hasModule()`. Модуль `yii\base\Module` не реализует
+`BootstrapInterface`, поэтому `Webguard::bootstrap()` не вызывается —
+сервисы не регистрируются, и первая же команда падает на пустых настройках.
+
 Модуль с консольным `controllerNamespace` регистрируется автоматически
 (см. `Webguard::registerConsoleModule()`), поэтому секция `modules`
 **не обязательна**. Если предпочитаете явность — она тоже работает:
@@ -335,16 +342,69 @@ return [
 ],
 ```
 
+⚠️ Не объявляйте в консольном конфиге админ-модуль
+(`WebguardAdminModule`): его `controllerNamespace` указывает на веб-контроллеры,
+и консольные команды перестанут находиться.
+
 Проверка:
 
 ```bash
 php yii help | grep webguard
 # - webguard/clean
+# - webguard/doctor
 # - webguard/sync-nginx
 
+php yii webguard/doctor
 php yii webguard/clean --cache-only
 php yii webguard/sync-nginx --snippet
 ```
+
+### Если команды не видны: `yii webguard/doctor`
+
+Команда `webguard/doctor` проверяет подключение по шагам и прямо говорит,
+что исправить: загрузку классов, алиас пути, наличие компонента и модуля,
+`controllerNamespace`, настройки, таблицы БД, кэш и `extensions.php`.
+
+Типичные причины `Unknown command: webguard/clean`:
+
+| Симптом | Причина | Что делать |
+|---|---|---|
+| `Unknown command: webguard/clean` | класс контроллера не загружается | см. проверку ниже |
+| `Unknown command: webguard` | у модуля нет `DefaultController` | это **нормально**, пользуйтесь `webguard/clean` и `webguard/sync-nginx` |
+| `Settings::$defaults не заполнен` | нет `components['webguard']` | добавить компонент, см. выше |
+| `Invalid path alias: @alexdotby/webguard/Console` | не сработал `yii2-composer` | обновить пакет (алиас ставится сам) или выполнить `composer dump-autoload` |
+
+### «Unknown command»: проверка без Yii
+
+`Unknown command: webguard/clean` означает ровно одно: Yii не может загрузить
+класс `alexdotby\webguard\Console\CleanController`. Диагностическая команда
+`webguard/doctor` в этом случае **тоже не запустится** — она сама из этого
+пакета. Поэтому проверяйте из оболочки:
+
+```bash
+# 1. Что реально установлено
+composer show alexdotby/yii2-webguard
+
+# 2. Есть ли файлы консольных контроллеров
+ls -l vendor/alexdotby/yii2-webguard/src/Console/
+
+# 3. Видит ли автозагрузчик класс (главная проверка)
+php -r "require 'vendor/autoload.php'; \
+  var_dump(class_exists('alexdotby\webguard\Console\CleanController'));"
+
+# 4. Есть ли маппинг пакета в автозагрузчике
+grep -n 'alexdotby' vendor/composer/autoload_psr4.php
+```
+
+Если (3) вернуло `false`:
+
+* каталог `src/Console/` отсутствует или пуст → установлена неполная версия;
+  обновите пакет (`composer update alexdotby/yii2-webguard`);
+* файлы есть, но `grep` (4) ничего не нашёл → выполните `composer dump-autoload`.
+
+Проверено экспериментально на yii2 2.0.18: при отсутствии файла
+`src/Console/CleanController.php` команда выдаёт ровно
+`Unknown command: webguard/clean`, а при целом файле — выполняется.
 
 ⚠️ **Если в проекте нестандартный `basePath` приложения, задайте
 `vendorPath` явно.** По умолчанию Yii считает, что vendor лежит в
@@ -362,10 +422,9 @@ return [
 ];
 ```
 
-Пакет WebGuard теперь регистрирует свой алиас и сам (см.
+Пакет WebGuard регистрирует свой алиас и сам (см.
 `Webguard::registerAlias()`), поэтому работает даже там, где
-`extensions.php` отсутствует — например, если `yii2-composer` был
-пропущен при установке. Но `vendorPath` всё равно стоит указать:
+`extensions.php` отсутствует. Но `vendorPath` всё равно стоит указать:
 от него зависят и другие расширения.
 
 ⚠️ Если объявить консольный модуль в web-конфиге (или наоборот), команды
