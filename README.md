@@ -301,41 +301,72 @@ yii webguard/flush-bot-cache       # сбросить кэш проверок б
 в одном общем конфиге нельзя: web-конфиг подхватил бы консольный модуль
 и наоборот.
 
-Пакет регистрирует консольный модуль сам, если он не объявлен в конфиге
-(см. `Webguard::registerConsoleModule()`), поэтому команды работают сразу.
-Явное объявление надёжнее — оно не зависит от порядка инициализации:
+Минимальное подключение — две строки в `console/config/main.php`:
 
 ```php
-// config/console.php
 return [
     'id' => 'app-console',
-    'bootstrap' => ['webguard'],
+    // ...
+    'bootstrap' => ['log', 'webguard'],          // 1. добавляем bootstrap
 
     'components' => [
-        'webguard' => ['class' => \alexdotby\webguard\Webguard::class],
-    ],
-
-    'modules' => [
-        // В console-конфиге — обычный yii\base\Module с консольным namespace.
-        'webguard' => [
-            'class' => \yii\base\Module::class,
-            'controllerNamespace' => 'alexdotby\\webguard\\Console',
+        // ... ваши компоненты ...
+        'webguard' => [                           // 2. объявляем компонент
+            'class' => '\alexdotby\webguard\Webguard',
         ],
     ],
+
+    'params' => $params,
 ];
 ```
 
-В web-конфиге под тем же именем — админка:
+Модуль с консольным `controllerNamespace` регистрируется автоматически
+(см. `Webguard::registerConsoleModule()`), поэтому секция `modules`
+**не обязательна**. Если предпочитаете явность — она тоже работает:
 
 ```php
-// config/web.php
 'modules' => [
+    // В console-конфиге — обычный yii\base\Module с консольным namespace.
+    // В web-конфиге под этим же именем — админка (WebguardAdminModule).
     'webguard' => [
-        'class' => \alexdotby\webguard\Module\WebguardAdminModule::class,
-        'allowedRoles' => ['admin'],
+        'class' => \yii\base\Module::class,
+        'controllerNamespace' => 'alexdotby\\webguard\\Console',
     ],
 ],
 ```
+
+Проверка:
+
+```bash
+php yii help | grep webguard
+# - webguard/clean
+# - webguard/sync-nginx
+
+php yii webguard/clean --cache-only
+php yii webguard/sync-nginx --snippet
+```
+
+⚠️ **Если в проекте нестандартный `basePath` приложения, задайте
+`vendorPath` явно.** По умолчанию Yii считает, что vendor лежит в
+`basePath/vendor`. В конфиге вида `'basePath' => dirname(__DIR__)`
+(каталог `console/`) это дало бы `console/vendor` — неверный путь,
+из-за которого не загрузится `vendor/yiisoft/extensions.php` и алиасы
+расширений не появятся. В шаблоне yii2-app-advanced это решено в
+`common/config/main.php`:
+
+```php
+// common/config/main.php
+return [
+    'vendorPath' => dirname(dirname(__DIR__)) . '/vendor',
+    // ...
+];
+```
+
+Пакет WebGuard теперь регистрирует свой алиас и сам (см.
+`Webguard::registerAlias()`), поэтому работает даже там, где
+`extensions.php` отсутствует — например, если `yii2-composer` был
+пропущен при установке. Но `vendorPath` всё равно стоит указать:
+от него зависят и другие расширения.
 
 ⚠️ Если объявить консольный модуль в web-конфиге (или наоборот), команды
 перестанут находиться: Yii будет искать контроллеры по чужому namespace.

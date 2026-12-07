@@ -80,6 +80,11 @@ class Webguard extends Component implements BootstrapInterface
      */
     public function bootstrap($app)
     {
+        // Алиас нужен ДО регистрации модуля: yii\base\Module::getControllerPath()
+        // резолвит '@<controllerNamespace>' и падает с InvalidArgumentException,
+        // если алиас не объявлен.
+        $this->registerAlias();
+
         // Сервисы нужны и web-, и console-приложению (консольные команды
         // webguard/sync-nginx и webguard/clean работают через тот же контейнер).
         $this->registerServices();
@@ -90,6 +95,37 @@ class Webguard extends Component implements BootstrapInterface
         } elseif ($app instanceof ConsoleApplication) {
             $this->registerConsoleModule($app);
         }
+    }
+
+    /**
+     * Регистрирует алиас корня namespace пакета (например '@alexdotby/webguard').
+     *
+     * Алиас обычно ставит плагин yiisoft/yii2-composer, записывая его в
+     * vendor/yiisoft/extensions.php. Но если плагин не сработал (установка с
+     * --no-plugins, allow-plugins=false, или Composer 2 пропустил его из-за
+     * несовместимого composer-plugin-api), файла extensions.php нет, алиас
+     * не появляется — и yii\base\Module::getControllerPath() роняет
+     * `yii help` с «Invalid path alias: @alexdotby/webguard/Console».
+     *
+     * Проверено на реальном yii2 2.0.18: без этого вызова `yii help`
+     * завершается исключением, с ним — команды видны.
+     *
+     * Существующий алиас не переопределяется: если плагин его уже поставил,
+     * остаётся путь из extensions.php.
+     *
+     * @return void
+     */
+    protected function registerAlias()
+    {
+        // 'alexdotby\webguard' -> '@alexdotby/webguard'
+        $alias = '@' . str_replace('\\', '/', __NAMESPACE__);
+
+        if (Yii::getAlias($alias, false) !== false) {
+            return; // уже зарегистрирован плагином или приложением
+        }
+
+        // __DIR__ — это каталог src, он и есть корень namespace пакета.
+        Yii::setAlias($alias, __DIR__);
     }
 
     /**
