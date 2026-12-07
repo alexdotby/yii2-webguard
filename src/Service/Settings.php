@@ -48,15 +48,49 @@ class Settings extends Component
 
     /**
      * {@inheritdoc}
-     * @throws InvalidConfigException
+     *
+     * Если defaults не переданы (например, Settings получен из контейнера
+     * раньше, чем отработал Webguard::bootstrap(), или приложение подключило
+     * пакет без компонента 'webguard' в конфиге), подхватываем их из
+     * params['webguard'], а затем из config/webguard.php самого пакета.
+     *
+     * Раньше здесь бросалось InvalidConfigException — из-за этого падала
+     * любая консольная команда с невнятным стеком, хотя дефолты лежат
+     * внутри пакета и вполне доступны.
+     *
+     * @return void
      */
     public function init()
     {
         parent::init();
 
         if ($this->defaults === []) {
-            throw new InvalidConfigException('Settings::$defaults не заполнен: подключите config/webguard.php в params.');
+            $this->defaults = $this->loadFallbackDefaults();
         }
+    }
+
+    /**
+     * Ищет дефолты: params['webguard'] -> config/webguard.php пакета.
+     *
+     * @return array<string, mixed>
+     */
+    protected function loadFallbackDefaults()
+    {
+        $fromParams = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : null;
+        if (is_array($fromParams) && $fromParams !== []) {
+            return $fromParams;
+        }
+
+        // dirname(__DIR__, 2) — корень пакета (src/Service -> src -> корень).
+        $file = dirname(__DIR__, 2) . '/config/webguard.php';
+        if (is_file($file)) {
+            $loaded = require $file;
+            if (is_array($loaded)) {
+                return $loaded;
+            }
+        }
+
+        return [];
     }
 
     /**
