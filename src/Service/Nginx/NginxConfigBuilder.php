@@ -160,6 +160,18 @@ class NginxConfigBuilder extends Component
     /**
      * Сниппет include-директив для ручной вставки в nginx/Plesk.
      *
+     * Файлы различаются по ДОПУСТИМОМУ КОНТЕКСТУ, и это не косметика —
+     * проверено на реальном nginx 1.24:
+     *
+     *   webguard-maps.*.conf    map / geo / log_format  → только http{}
+     *   webguard-blocked.*.conf set / if / rewrite      → server{} или location{}
+     *
+     * Подключить второй файл на уровне http{} нельзя: nginx завершается с
+     * `"set" directive is not allowed here`. Поэтому maps кладётся в
+     * /etc/nginx/conf.d (он целиком включается в http{}), а blocked — в
+     * дополнительные директивы сайта (Plesk: «Дополнительные директивы nginx»,
+     * это уровень server{}; вручную — внутрь блока server{}).
+     *
      * @return string
      */
     public function manualSnippet()
@@ -169,22 +181,56 @@ class NginxConfigBuilder extends Component
         $mapsDir = dirname($opts['mapsPath']);
         $confDir = dirname($opts['confPath']);
 
-        return '# === Безопасные include (glob-маски; не роняют nginx при отсутствии файлов) ===' . "\n"
-            . '# 1. Вставить на уровне http{} (обычно /etc/nginx/nginx.conf или /etc/nginx/conf.d/*.conf):' . "\n"
-            . 'include ' . $mapsDir . '/webguard-maps.*.conf;' . "\n"
-            . '# 2. Вставить в дополнительные директивы nginx / Plesk (уровень location{}):' . "\n"
-            . 'include ' . $confDir . '/webguard-blocked.*.conf;' . "\n"
-            . "\n"
-            . '# --- Настройка прав (выполнить один раз на сервере) ---' . "\n"
-            . '# chown root:root ' . $opts['mapsPath'] . "\n"
-            . '# chmod 644 ' . $opts['mapsPath'] . "\n"
-            . '# chown root:root ' . $opts['confPath'] . "\n"
-            . '# chmod 644 ' . $opts['confPath'] . "\n"
-            . '# --- Дать веб-серверу право записи (для автообновления) ---' . "\n"
-            . '# chown root:www-data ' . $opts['mapsPath'] . "\n"
-            . '# chmod 664 ' . $opts['mapsPath'] . "\n"
-            . '# chown root:www-data ' . $opts['confPath'] . "\n"
-            . '# chmod 664 ' . $opts['confPath'];
+        $mapsFile = basename($opts['mapsPath']);
+        $confFile = basename($opts['confPath']);
+
+        // glob-маска: имя вида webguard-maps.auto.conf -> webguard-maps.*.conf
+        $mapsGlob = preg_replace('/\.[^.]+\.conf$/', '.*.conf', $mapsFile);
+        $confGlob = preg_replace('/\.[^.]+\.conf$/', '.*.conf', $confFile);
+        if ($mapsGlob === null || strpos($mapsGlob, '*') === false) {
+            $mapsGlob = 'webguard-maps.*.conf';
+        }
+        if ($confGlob === null || strpos($confGlob, '*') === false) {
+            $confGlob = 'webguard-blocked.*.conf';
+        }
+
+        return implode("\n", [
+            '# === Куда положить файлы ===',
+            '#',
+            '# 1) MAPS-конфиг (map / geo / log_format) — уровень http{}',
+            '#    Положите файл в каталог:',
+            '#      ' . $mapsDir . '/',
+            '#    и один раз добавьте include в http{} (обычно /etc/nginx/nginx.conf',
+            '#    или отдельный файл в /etc/nginx/conf.d/, который целиком',
+            '#    подключается внутрь http{}):',
+            'include ' . $mapsDir . '/' . $mapsGlob . ';',
+            '#',
+            '# 2) BLOCKED-конфиг (set / if / rewrite) — уровень server{}',
+            '#    На уровне http{} эти директивы ЗАПРЕЩЕНЫ (nginx: "set directive',
+            '#    is not allowed here), поэтому файл НЕ кладётся в conf.d.',
+            '#',
+            '#    Plesk: вставьте директиву в',
+            '#      Домены → ваш домен → Дополнительные директивы nginx (server{})',
+            'include ' . $confDir . '/' . $confGlob . ';',
+            '#',
+            '#    Без Plesk: положите файл рядом с конфигом сайта и подключите',
+            '#    внутри его блока server{}:',
+            '#      server {',
+            '#          ...',
+            '#          include ' . $confDir . '/' . $confFile . ';',
+            '#      }',
+            '#',
+            '# Пока файлов нет, glob-маска не роняет nginx: отсутствующие',
+            '# совпадения игнорируются.',
+            '',
+            '# === Права (выполнить один раз на сервере) ===',
+            '# maps: отдаётся nginx, писать может и веб-сервер (автосинхронизация)',
+            'chown root:www-data ' . $opts['mapsPath'],
+            'chmod 664 ' . $opts['mapsPath'],
+            '# blocked: отдаётся nginx, писать может и веб-сервер',
+            'chown root:www-data ' . $opts['confPath'],
+            'chmod 664 ' . $opts['confPath'],
+        ]);
     }
 
     // -----------------------------------------------------------------
@@ -203,8 +249,21 @@ class NginxConfigBuilder extends Component
             $status = 403;
         }
 
-        $confPath = $this->settings->string('geoblock_sync_conf_path', '/etc/nginx/conf.d/webguard-blocked.auto.conf');
-        $mapsPath = $this->settings->string('geoblock_sync_maps_path', '/etc/nginx/conf.d/webguard-maps.auto.conf');
+        // ВАЖНО про пути по умолчанию:
+        //   maps   — map/geo/log_format, контекст http{}  -> можно в conf.d
+        //   blocked — set/if/rewrite, контекст server{}   -> НЕЛЬЗЯ в conf.d
+        // nginx подключает /etc/nginx/conf.d/*.conf ВНУТРЬ http{}, поэтому
+        // blocked-файл там даёт `"set" directive is not allowed here` и
+        // nginx -t падает (проверено на nginx 1.24). Для blocked берём
+        // каталог, который подключается в server{} вручную или через Plesk.
+        $confPath = $this->settings->string(
+            'geoblock_sync_conf_path',
+            '/etc/nginx/webguard/webguard-blocked.auto.conf'
+        );
+        $mapsPath = $this->settings->string(
+            'geoblock_sync_maps_path',
+            '/etc/nginx/conf.d/webguard-maps.auto.conf'
+        );
         $htmlPath = $this->resolveBlockHtmlPath($confPath);
 
         return [

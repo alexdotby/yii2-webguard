@@ -230,7 +230,20 @@ return [
     // -----------------------------------------------------------------
 
     'geoblock_sync_server' => 0,
-    'geoblock_sync_conf_path' => '/etc/nginx/conf.d/webguard-blocked.auto.conf',
+    /**
+     * @var string Путь к конфигу уровня server{} (set/if/rewrite).
+     * НЕ кладите его в /etc/nginx/conf.d: nginx подключает этот каталог
+     * внутрь http{}, где директивы set/if/rewrite запрещены — `nginx -t`
+     * завершится ошибкой «"set" directive is not allowed here».
+     * Подключение — в «Дополнительные директивы nginx» Plesk (server{})
+     * или через include внутри блока server{} (см. webguard/sync-nginx --snippet).
+     */
+    'geoblock_sync_conf_path' => '/etc/nginx/webguard/webguard-blocked.auto.conf',
+    /**
+     * @var string Путь к maps-конфигу уровня http{} (map/geo/log_format).
+     * Его, наоборот, удобно держать в /etc/nginx/conf.d — этот каталог
+     * целиком подключается в http{}.
+     */
     'geoblock_sync_maps_path' => '/etc/nginx/conf.d/webguard-maps.auto.conf',
     /**
      * @var string Команда проверки синтаксиса nginx. `sudo` из web-запроса недопустим:

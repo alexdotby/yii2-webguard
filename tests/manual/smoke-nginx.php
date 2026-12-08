@@ -136,8 +136,16 @@ $checks = [
     'html: плейсхолдер убран' => !has($html, '{{captcha_widget}}'),
     'html: noindex' => has($html, 'noindex, nofollow'),
 
-    'snippet: include maps' => has($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;'),
-    'snippet: include location' => has($snippet, 'include /etc/nginx/conf.d/webguard-blocked.*.conf;'),
+    'snippet: maps include (http{})' => has($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;'),
+    'snippet: blocked include (server{})' => has($snippet, 'include /etc/nginx/webguard/webguard-blocked.*.conf;'),
+    'snippet: blocked НЕ советует conf.d' => !has(
+        substr($snippet, strpos($snippet, '2) BLOCKED')),
+        'положите файл в /etc/nginx/conf.d'
+    ),
+    'snippet: упоминает уровень server{}' => has($snippet, 'уровень server{}'),
+    'snippet: упоминает Дополнительные директивы Plesk' => has($snippet, 'Дополнительные директивы nginx'),
+    'snippet: права chown/chmod присутствуют' => has($snippet, 'chown root:www-data')
+        && has($snippet, 'chmod 664'),
 ];
 
 $failed = 0;

@@ -275,6 +275,8 @@ return [
 | `logger_enabled` | `1` | писать события в журнал |
 | `logger_db_ttl` | `30` | срок хранения записей в днях (`0` — не удалять) |
 | `geoblock_sync_server` | `0` | включить запись конфигов nginx |
+| `geoblock_sync_maps_path` | `/etc/nginx/conf.d/webguard-maps.auto.conf` | maps-конфиг, контекст `http{}` |
+| `geoblock_sync_conf_path` | `/etc/nginx/webguard/webguard-blocked.auto.conf` | blocked-конфиг, контекст `server{}` (не в `conf.d`!) |
 
 ⚠️ **Заголовок страны подделываемый.** Guard читает
 `X-Geoip-Country-Code`, который должен ставить ваш nginx. Если приложение
@@ -286,38 +288,93 @@ curl-заголовком.
 ## 4. nginx
 
 ```bash
-php yii webguard/sync-nginx            # записать + nginx -t + reload
+php yii webguard/sync-nginx                # записать + nginx -t + reload
 php yii webguard/sync-nginx --files-only   # только запись файлов (без exec)
 php yii webguard/sync-nginx --dry-run      # показать, что будет записано
-php yii webguard/sync-nginx --snippet      # директивы include для Plesk
+php yii webguard/sync-nginx --snippet      # куда что положить + include-директивы
 ```
 
-Генерируются три файла:
+### Два файла — два разных контекста
 
-| Настройка пути | Уровень вставки |
-|---|---|
-| `geoblock_sync_maps_path` | `http{}` — `map`, `geo`, `log_format` |
-| `geoblock_sync_conf_path` | `location{}` — `set`, `if`, `rewrite` |
-| страница блокировки (`.html`) | статика, отдаётся через `rewrite ... break` |
+Файлы **не взаимозаменяемы**: у них разные допустимые контексты nginx.
 
-Директивы `include` добавляются в nginx один раз (их печатает `--snippet`):
+| Настройка пути | Что внутри | Допустимый контекст | Куда положить |
+|---|---|---|---|
+| `geoblock_sync_maps_path`<br>`/etc/nginx/conf.d/webguard-maps.auto.conf` | `map`, `geo`, `log_format` | **только `http{}`** | в `/etc/nginx/conf.d/` — этот каталог целиком подключается в `http{}` |
+| `geoblock_sync_conf_path`<br>`/etc/nginx/webguard/webguard-blocked.auto.conf` | `set`, `if`, `rewrite` | **`server{}`** | в «Дополнительные директивы nginx» Plesk (это `server{}`) |
+| страница блокировки (`.html`) | статика | — | отдаётся через `rewrite ... break` |
+
+⚠️ **`blocked`-файл нельзя класть в `/etc/nginx/conf.d/`.**
+
+Для этого каталога в `nginx.conf` есть `include /etc/nginx/conf.d/*.conf;`,
+причём **внутри `http{}`**. Директивы `set`/`if`/`rewrite` там запрещены —
+проверено на реальном nginx 1.24:
+
+```bash
+# maps в conf.d  -> ok
+nginx: configuration file ... test is successful
+
+# blocked в conf.d -> ошибка, nginx не стартует
+nginx: [emerg] "set" directive is not allowed here in
+       /etc/nginx/conf.d/webguard-blocked.auto.conf:1
+```
+
+Именно поэтому путь по умолчанию для `blocked` — `/etc/nginx/webguard/`,
+а не `conf.d`. Команда `--snippet` подсказывает точные места:
 
 ```nginx
-# в http{}
+# 1) MAPS -> уровень http{}
+#    Положите файл в /etc/nginx/conf.d/ — он подключается в http{} целиком
 include /etc/nginx/conf.d/webguard-maps.*.conf;
 
-# в дополнительные директивы Plesk (location{})
-include /etc/nginx/conf.d/webguard-blocked.*.conf;
+# 2) BLOCKED -> уровень server{}
+#    Plesk: Домены → ваш домен → Дополнительные директивы nginx (server{})
+include /etc/nginx/webguard/webguard-blocked.*.conf;
 ```
 
-⚠️ **Пути не должны лежать в веб-корне.** Если положить конфиги в каталог,
-отдаваемый веб-сервером, их можно скачать снаружи. Надёжнее держать их вне
-`document root` (по умолчанию — `/etc/nginx/conf.d/`); если внутри — закройте
-каталог в nginx (`location ^~ /frontend/ { deny all; }`).
+Без Plesk подключите `blocked` внутри блока `server{}` вашего сайта:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name example.com;
+
+    include /etc/nginx/webguard/webguard-blocked.auto.conf;
+
+    # ... остальной конфиг сайта ...
+}
+```
+
+Порядок важен: `maps` должен подключаться **раньше**, чем `blocked`, иначе
+nginx не будет знать переменных `$webguard_*`, на которые ссылается `if`.
+
+Glob-маска (`webguard-maps.*.conf`) не роняет nginx, если файлов ещё нет —
+отсутствующие совпадения игнорируются.
+
+### Права
+
+```bash
+# maps (отдаётся nginx; запись нужна для автосинхронизации из админки)
+chown root:www-data /etc/nginx/conf.d/webguard-maps.auto.conf
+chmod 664 /etc/nginx/conf.d/webguard-maps.auto.conf
+
+# blocked
+chown root:www-data /etc/nginx/webguard/webguard-blocked.auto.conf
+chmod 664 /etc/nginx/webguard/webguard-blocked.auto.conf
+```
 
 ⚠️ **Каталог для лога должен быть доступен на запись пользователю nginx.**
-Для `geoblock_sync_log_path` лог пишет сам nginx, а не PHP. Иначе `nginx -t`
-завершится ошибкой.
+Для `geoblock_sync_log_path` лог пишет сам nginx (не PHP). Если каталога нет
+или он недоступен, `nginx -t` завершится ошибкой:
+
+```bash
+mkdir -p /var/log/nginx
+chown www-data:adm /var/log/nginx        # пользователь зависит от дистрибутива
+```
+
+⚠️ **Пути не должны лежать в веб-корне.** Конфиги, доступные по HTTP,
+можно скачать снаружи. Держите их вне `document root`; если иначе — закройте
+каталог в nginx (`location ^~ /frontend/ { deny all; }`).
 
 Синхронизация из web не выполняется: `nginx -t` и `reload` доступны только
 из CLI. Для регулярного применения — cron:

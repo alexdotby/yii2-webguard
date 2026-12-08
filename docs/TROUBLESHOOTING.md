@@ -176,6 +176,71 @@ php yii webguard/sync-nginx --snippet
 
 ---
 
+## `"set" directive is not allowed here` — nginx не стартует
+
+Причина: `blocked`-конфиг (`set` / `if` / `rewrite`) лежит в
+`/etc/nginx/conf.d/`. Этот каталог подключается в `nginx.conf` **внутрь
+`http{}`**:
+
+```nginx
+http {
+    include /etc/nginx/conf.d/*.conf;   # ← вот здесь
+}
+```
+
+Директивы `set`/`if`/`rewrite` в `http{}` запрещены. Проверено на реальном
+nginx 1.24:
+
+```
+maps в conf.d    -> nginx: configuration file ... test is successful
+blocked в conf.d -> nginx: [emerg] "set" directive is not allowed here in
+                    /etc/nginx/conf.d/webguard-blocked.auto.conf:1
+```
+
+**Решение.** Файлы различаются по контексту, и раскладывать их надо по-разному:
+
+```php
+// params-local.php
+'webguard' => [
+    // maps (map/geo/log_format) — контекст http{}, можно в conf.d
+    'geoblock_sync_maps_path' => '/etc/nginx/conf.d/webguard-maps.auto.conf',
+
+    // blocked (set/if/rewrite) — контекст server{}, НЕ в conf.d
+    'geoblock_sync_conf_path' => '/etc/nginx/webguard/webguard-blocked.auto.conf',
+],
+```
+
+Затем:
+
+```bash
+php yii webguard/sync-nginx --snippet      # покажет, куда что положить
+```
+
+* **maps** — оставить в `/etc/nginx/conf.d/` (подключится в `http{}` сам);
+* **blocked** — подключить в `server{}`: в Plesk это «Домены → ваш домен →
+  Дополнительные директивы nginx», вручную — `include` внутри блока `server{}`.
+
+Порядок: `maps` должен подключаться **раньше** `blocked`, иначе nginx не
+знает переменных `$webguard_*`, на которые ссылаются `if`.
+
+Если ранее `blocked` уже лежал в `conf.d`, перенесите файл и уберите старый:
+
+```bash
+mkdir -p /etc/nginx/webguard
+mv /etc/nginx/conf.d/webguard-blocked.auto.conf /etc/nginx/webguard/
+nginx -t && nginx -s reload
+```
+
+---
+
+## `unknown "webguard_geo_block" variable`
+
+`maps`-конфиг не подключён раньше `blocked`-конфига. Переменные
+`$webguard_*` объявляются через `map` в `http{}`, поэтому порядок включения
+имеет значение: сначала `include` для maps, затем — для blocked.
+
+---
+
 ## Настройки из `params` не применяются
 
 ### Причина 1: оверрайд в БД
