@@ -112,22 +112,29 @@ class Logger extends Component
 
         $ctx = $this->context;
 
-        $log = new WebguardLog();
-        $log->setAttributes([
-            'event' => mb_strtoupper(mb_substr($event, 0, 30)),
-            'message' => mb_substr($message, 0, 255),
-            'ip' => $ctx !== null ? $ctx->getIp() : '',
-            'country' => $ctx !== null ? $ctx->countryCode() : '--',
-            'user_agent' => mb_substr($ctx !== null ? $ctx->getUserAgent() : '', 0, 255),
-            'url' => mb_substr($ctx !== null ? $ctx->getRequestUri() : '', 0, 1024),
-            'referrer' => mb_substr($ctx !== null ? $ctx->getReferrer() : '', 0, 1024),
-            'data' => $data !== [] ? Json::encode($data) : null,
-            'created_at' => date('Y-m-d H:i:s'),
-        ], false);
-
-        // save(false) — журнал не должен блокировать запрос из-за валидации,
-        // но ошибка записи не должна валить сайт.
+        // ВАЖНО: и заполнение атрибутов, и сохранение обёрнуты в try/catch.
+        // setAttributes() обращается к схеме таблицы (ActiveRecord::attributes()
+        // -> getTableSchema()), поэтому при невыполненной миграции он бросает
+        // InvalidConfigException «The table does not exist: {{%webguard_log}}».
+        // Раньше это стояло ВНЕ try/catch — и первое же событие (например,
+        // блокировка по чёрному списку) отдавало посетителю 500 вместо
+        // страницы блокировки.
         try {
+            $log = new WebguardLog();
+            $log->setAttributes([
+                'event' => mb_strtoupper(mb_substr($event, 0, 30)),
+                'message' => mb_substr($message, 0, 255),
+                'ip' => $ctx !== null ? $ctx->getIp() : '',
+                'country' => $ctx !== null ? $ctx->countryCode() : '--',
+                'user_agent' => mb_substr($ctx !== null ? $ctx->getUserAgent() : '', 0, 255),
+                'url' => mb_substr($ctx !== null ? $ctx->getRequestUri() : '', 0, 1024),
+                'referrer' => mb_substr($ctx !== null ? $ctx->getReferrer() : '', 0, 1024),
+                'data' => $data !== [] ? Json::encode($data) : null,
+                'created_at' => date('Y-m-d H:i:s'),
+            ], false);
+
+            // save(false) — журнал не должен блокировать запрос из-за валидации,
+            // но ошибка записи не должна валить сайт.
             $log->save(false);
         } catch (\Exception $e) {
             Yii::error('WebGuard: не удалось записать событие в журнал: ' . $e->getMessage(), self::LOG_CATEGORY);

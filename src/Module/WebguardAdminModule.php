@@ -42,11 +42,19 @@ class WebguardAdminModule extends BaseModule
      */
     public function init()
     {
-        parent::init();
-
+        // ВАЖНО: controllerNamespace задаётся ДО parent::init().
+        // yii\base\Module::init() заполняет это свойство сам, если оно null:
+        //   substr(get_class($this), 0, strrpos(...)) . '\\controllers'
+        // то есть для этого класса — 'alexdotby\webguard\Module\controllers'.
+        // При обратном порядке (parent::init() первым) проверка «=== null»
+        // ниже уже не срабатывала, и модуль искал контроллеры в несуществующем
+        // namespace ...\Module\controllers вместо ...\Module\Controller —
+        // любой маршрут вида /webguard/settings отдавал 404.
         if ($this->controllerNamespace === null) {
             $this->controllerNamespace = __NAMESPACE__ . '\\Controller';
         }
+
+        parent::init();
     }
 
     /**
