@@ -250,7 +250,8 @@ return [
      * синхронизация выполняется только из CLI (yii webguard/sync-nginx), поэтому
      * команда задаётся без sudo, а права выдаются через sudoers-правило.
      */
-    'geoblock_sync_test_cmd' => 'nginx -t',    'geoblock_sync_reload_cmd' => 'nginx -s reload',
+    'geoblock_sync_test_cmd' => 'nginx -t',
+    'geoblock_sync_reload_cmd' => 'nginx -s reload',
     'geoblock_sync_bypass' => 1,
     'geoblock_sync_bots' => 1,
     'geoblock_sync_block_page' => 1,

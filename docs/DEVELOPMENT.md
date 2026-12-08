@@ -176,7 +176,8 @@ vendor/bin/phpunit --configuration tests/phpunit.xml
 ```bash
 php tests/manual/run-tests.php        # 28 юнит-тестов
 php tests/manual/smoke-priority.php   # 12 проверок приоритетов конвейера
-php tests/manual/smoke-nginx.php      # 33 проверки генератора nginx
+php tests/manual/smoke-nginx.php      # 37 проверок генератора nginx
+php tests/manual/probe-webroot.php    # 5 проверок «путь внутри веб-корня»
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -190,7 +191,11 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   self-exclusion **после** фиксации `log_block`;
 * приоритеты конвейера: URL из белого списка снимает URL-блокировку,
   URL-чёрный список блокирует даже белый IP, кука `_bypass` пропускает всё,
-  UTM и Referrer ставят куку, IP-правило — нет, гео пропускает роботов.
+  UTM и Referrer ставят куку, IP-правило — нет, гео пропускает роботов;
+* `doctor` предупреждает, если путь для конфигов nginx оказался внутри
+  веб-корня (такой файл отдаётся по HTTP). Проверка не должна ложно
+  срабатывать на похожие префиксы (`/web` против `/web2`) и обязана молчать,
+  когда веб-корень неизвестен — это и покрывает `probe-webroot.php`.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

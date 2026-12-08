@@ -404,11 +404,69 @@ class DoctorController extends Controller
             }
         }
 
+        // Пути внутри веб-корня отдаются по HTTP: конфиг можно скачать снаружи.
+        // Типовая причина — geoblock_sync_conf_path указал на frontend/config/.
+        // ВАЖНО: 'block html' намеренно исключён — страница блокировки обязана
+        // быть доступна по HTTP, иначе nginx не сможет её отдать.
+        $this->printWebrootExposure([
+            'maps'     => $opts['mapsPath'],
+            'location' => $opts['confPath'],
+            'log'      => $settings->string('geoblock_sync_log_path', ''),
+        ], $problems);
+
         $this->stdout(
             "     exec() для nginx -t/reload: "
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
             Console::FG_GREY
         );
+    }
+
+    /**
+     * Предупреждает, если конфиги nginx лежат внутри веб-корня.
+     *
+     * Файлы в document root отдаются веб-сервером как статика: конфиг с
+     * путями, доменами и IP можно просто скачать по HTTP. Проверка нужна
+     * потому, что путь по умолчанию — /etc/nginx/..., но его часто меняют
+     * на каталог рядом с приложением (например, frontend/config/).
+     *
+     * @param array<string, string> $paths
+     * @param string[]              $problems
+     * @return void
+     */
+    protected function printWebrootExposure(array $paths, array &$problems)
+    {
+        $webroot = '';
+        try {
+            $alias = Yii::getAlias('@webroot', false);
+            if (is_string($alias)) {
+                $webroot = $alias;
+            }
+        } catch (\Exception $e) {
+            $webroot = '';
+        }
+
+        if ($webroot === '') {
+            return; // веб-корень неизвестен (консоль без алиаса) — судить нечем
+        }
+
+        $webroot = rtrim(str_replace('\\', '/', $webroot), '/');
+
+        foreach ($paths as $label => $path) {
+            $path = str_replace('\\', '/', (string) $path);
+            if ($path === '' || strpos($path, $webroot . '/') !== 0) {
+                continue;
+            }
+
+            $this->line(
+                false,
+                sprintf('%s: %s — лежит внутри веб-корня (%s)', $label, $path, $webroot)
+            );
+
+            $problems[] = 'Путь для ' . $label . ' находится внутри веб-корня: ' . $path
+                . '. Такой файл отдаётся по HTTP и может быть скачан снаружи. '
+                . 'Перенесите его за пределы document root (рекомендуется /etc/nginx/) '
+                . 'или закройте каталог в nginx (location ^~ ... { deny all; }).';
+        }
     }
 
     /**
