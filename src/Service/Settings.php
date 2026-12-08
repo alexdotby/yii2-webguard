@@ -51,8 +51,8 @@ class Settings extends Component
      *
      * Если defaults не переданы (например, Settings получен из контейнера
      * раньше, чем отработал Webguard::bootstrap(), или приложение подключило
-     * пакет без компонента 'webguard' в конфиге), подхватываем их из
-     * params['webguard'], а затем из config/webguard.php самого пакета.
+     * пакет без компонента 'webguard' в конфиге), собираем их так же, как
+     * Webguard::resolveDefaults(): база пакета + переопределения из params.
      *
      * Раньше здесь бросалось InvalidConfigException — из-за этого падала
      * любая консольная команда с невнятным стеком, хотя дефолты лежат
@@ -70,27 +70,32 @@ class Settings extends Component
     }
 
     /**
-     * Ищет дефолты: params['webguard'] -> config/webguard.php пакета.
+     * Собирает настройки: config/webguard.php пакета + params['webguard'].
+     *
+     * Источники СЛИВАЮТСЯ: частичный набор в params переопределяет только
+     * указанные ключи и не обнуляет остальные 60+ настроек.
      *
      * @return array<string, mixed>
      */
     protected function loadFallbackDefaults()
     {
-        $fromParams = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : null;
-        if (is_array($fromParams) && $fromParams !== []) {
-            return $fromParams;
-        }
+        $base = [];
 
         // dirname(__DIR__, 2) — корень пакета (src/Service -> src -> корень).
         $file = dirname(__DIR__, 2) . '/config/webguard.php';
         if (is_file($file)) {
             $loaded = require $file;
             if (is_array($loaded)) {
-                return $loaded;
+                $base = $loaded;
             }
         }
 
-        return [];
+        $fromParams = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : null;
+        if (!is_array($fromParams)) {
+            return $base;
+        }
+
+        return array_merge($base, $fromParams);
     }
 
     /**

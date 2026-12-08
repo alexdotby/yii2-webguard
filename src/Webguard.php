@@ -174,32 +174,42 @@ class Webguard extends Component implements BootstrapInterface
     /**
      * Определяет дефолты настроек.
      *
-     * Приоритет источников:
-     *   1. params['webguard'] в конфиге приложения (рекомендуется, даёт
-     *      возможность переопределять значения в config/web.php);
-     *   2. config/webguard.php самого пакета — чтобы расширение работало
-     *      «из коробки», без обязательного копирования настроек в приложение.
+     * Источники СЛИВАЮТСЯ, а не замещают друг друга:
+     *   1. config/webguard.php самого пакета — базовые значения (67 ключей);
+     *   2. params['webguard'] приложения — переопределения поверх базы.
      *
-     * Без этого fallback подключение пакета без секции params приводило бы
-     * к InvalidConfigException из Settings::init() («$defaults не заполнен»).
+     * Раньше params['webguard'] ЗАМЕЩАЛ базу целиком. Из-за этого частичный
+     * набор в params (например, только 'geoblock_enabled') обнулял остальные
+     * настройки: пропадали block_page_template, botdetect_known_bots,
+     * geoblock_countries, captcha_* и все прочие ключи. Проверено: оставался
+     * 1 ключ вместо 67 — то есть блок-страница, список ботов и гео-пресеты
+     * молча перестают работать у того, кто задал одну настройку.
+     *
+     * Это важно именно потому, что переопределения рекомендуется держать
+     * в params-local.php (файл вне vendor, переживает composer update) —
+     * и такой частичный набор должен быть безопасным.
      *
      * @return array<string, mixed>
      */
     protected function resolveDefaults()
     {
-        $defaults = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : [];
+        $base = [];
 
-        if ($defaults === []) {
-            $fallback = dirname(__DIR__) . '/config/webguard.php';
-            if (is_file($fallback)) {
-                $loaded = require $fallback;
-                if (is_array($loaded)) {
-                    $defaults = $loaded;
-                }
+        $fallback = dirname(__DIR__) . '/config/webguard.php';
+        if (is_file($fallback)) {
+            $loaded = require $fallback;
+            if (is_array($loaded)) {
+                $base = $loaded;
             }
         }
 
-        return $defaults;
+        $overrides = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : [];
+
+        if (!is_array($overrides)) {
+            return $base;
+        }
+
+        return array_merge($base, $overrides);
     }
 
     /**
