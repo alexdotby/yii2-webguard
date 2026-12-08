@@ -104,6 +104,9 @@ class DoctorController extends Controller
                 . 'при bootstrap, но только в консольном приложении.';
         }
 
+        // ACL админки: частая причина «403 на /webguard для всех».
+        $this->printAdminAcl($problems);
+
         // --- 4. Настройки ------------------------------------------------------
         $this->stdout("\n4. Настройки\n", Console::FG_YELLOW);
 
@@ -248,6 +251,71 @@ class DoctorController extends Controller
         }
 
         return ExitCode::UNSPECIFIED_ERROR;
+    }
+
+    /**
+     * Проверяет ACL админки WebGuard.
+     *
+     * Типовая ловушка: `allowedRoles => ['admin']` (значение по умолчанию),
+     * но в модели пользователя нет свойства `role` и не настроен RBAC.
+     * Тогда `User::can()` всегда возвращает false (проверено на yii2 2.0.18),
+     * и админка отдаёт 403 ЛЮБОМУ — включая настоящего администратора.
+     *
+     * Особенность: проверять имеет смысл только в web-приложении, где есть
+     * компонент user с загруженной identity. В CLI пользователь — гость,
+     * поэтому о роли судить нельзя; в этом случае проверяем лишь RBAC.
+     *
+     * @param string[] $problems
+     * @return void
+     */
+    protected function printAdminAcl(array &$problems)
+    {
+        $module = Yii::$app->getModule('webguard');
+
+        if ($module === null || !method_exists($module, 'explainAcl')) {
+            return; // админ-модуль не объявлен — проверять нечего
+        }
+
+        $acl = $module->explainAcl();
+
+        $this->stdout("\n3a. Доступ к админке (ACL)\n", Console::FG_YELLOW);
+
+        if ($acl['roles'] === []) {
+            $this->line(true, 'allowedRoles = [] — модуль доступ не ограничивает '
+                . '(контроль на приложении)');
+
+            return;
+        }
+
+        $this->line(true, 'allowedRoles = ' . json_encode($acl['roles'], JSON_UNESCAPED_UNICODE));
+        $this->line(true, 'RBAC (authManager/accessChecker): ' . ($acl['hasRbac'] ? 'настроен' : 'нет'));
+
+        if ($acl['hasRole'] === null) {
+            $this->stdout(
+                "     роль у текущего пользователя не проверить (в CLI пользователь — гость)\n",
+                Console::FG_GREY
+            );
+        } else {
+            $this->line($acl['hasRole'], 'у identity есть свойство role: '
+                . ($acl['hasRole'] ? 'да' : 'НЕТ'));
+        }
+
+        if ($acl['ignorable']) {
+            $this->stdout(
+                "     !!! Ни один способ проверки не сработает: свойства role нет,\n"
+                . "     RBAC не настроен -> /webguard отдаст 403 ВСЕМ.\n"
+                . "     Исправьте одно из двух:\n"
+                . "       'allowedRoles' => []            // контроль оставить приложению\n"
+                . "       'allowedRoles' => ['admin']     // и добавить свойство role\n"
+                . "                                       // или настроить authManager\n",
+                Console::FG_RED
+            );
+
+            $problems[] = 'ACL админки не может пропустить никого: allowedRoles = '
+                . json_encode($acl['roles'], JSON_UNESCAPED_UNICODE)
+                . ', но у identity нет свойства role и authManager не настроен. '
+                . 'Задайте allowedRoles => [] или настройте роль/RBAC.';
+        }
     }
 
     /**

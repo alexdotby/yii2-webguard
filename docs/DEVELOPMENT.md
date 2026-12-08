@@ -1,0 +1,250 @@
+# Разработка
+
+Всё, что нужно при доработке пакета: структура, контракты, совместимость
+с PHP 7.1, тесты, отличия от Joomla-плагина.
+
+---
+
+## Структура
+
+```
+yii2-webguard/
+├─ composer.json
+├─ config/webguard.php              # ВСЕ дефолты — единый источник правды
+└─ src/
+   ├─ Webguard.php                  # bootstrap + конвейер проверок
+   ├─ Contract/GuardInterface.php
+   ├─ Dto/RequestContext.php        # иммутабельный контекст вместо массива $_SERVER
+   ├─ Factory/ContextFactory.php
+   ├─ Guard/
+   │  ├─ BaseGuard.php              # blockOrCaptcha()
+   │  ├─ WhitelistGuard.php         # _bypass-кука, UTM, IP, Referrer, URL
+   │  ├─ BlacklistGuard.php         # IP и URL
+   │  ├─ GeoblockGuard.php          # страны + пресеты
+   │  └─ BotdetectGuard.php         # фейк-боты
+   ├─ Service/
+   │  ├─ Settings.php               # дефолты + оверрайды БД + кэш
+   │  ├─ Logger.php                 # журнал событий
+   │  ├─ Blocker.php                # страница блокировки → response
+   │  ├─ BypassCookie.php           # кука _bypass
+   │  ├─ CaptchaService.php         # Яндекс SmartCaptcha
+   │  ├─ BotCache.php               # кэш проверок ботов
+   │  ├─ BotVerifier.php            # DNS/WHOIS
+   │  └─ Nginx/
+   │     ├─ NginxConfigBuilder.php  # чистые функции → строки конфига
+   │     └─ NginxSync.php           # запись файлов + nginx -t + reload
+   ├─ Support/                      # бывший AdvancedWebGuardUtils
+   │  ├─ Csv.php, Ip.php, UrlMatcher.php, DomainMatcher.php
+   │  ├─ BotMatcher.php, BlockHtml.php, Tracking.php
+   ├─ Model/WebguardLog.php, Model/SettingsForm.php
+   ├─ Console/                      # CleanController, SyncNginxController, DoctorController
+   ├─ Module/                       # админка: настройки, журнал, sync
+   ├─ migrations/
+   └─ messages/{ru-RU,en-US}/alexdotby/webguard.php
+```
+
+---
+
+## Контракт guard'а
+
+`GuardInterface::check()` возвращает `bool`, и это не косметика:
+
+| Возврат | Смысл |
+|---|---|
+| не возвращает (`Blocker` → `Yii::$app->end()`) | запрос прерван блокировкой |
+| `true` | запрос разрешён, конвейер останавливается (белый список) |
+| `false` | проверка пройдена, идём к следующей |
+
+Возврат `void` был бы неверен: правило белого списка — это не «ничего не
+произошло», а решение пропустить запрос.
+
+---
+
+## Регистрация сервисов
+
+`Yii::$container->get()` создаёт **новый** экземпляр на каждый вызов, если
+класс не зарегистрирован как singleton. Поэтому `Webguard::bootstrap()`
+регистрирует все сервисы через `setSingleton()`.
+
+Без этого `Logger`, сконфигурированный в `guard()`, был бы не тем объектом,
+который получают guard'ы и `Blocker` — события уходили бы без IP и URL.
+
+Если сервис уже определён приложением, он не переопределяется: реализации
+можно точечно подменять через `container.definitions`.
+
+---
+
+## i18n
+
+Категория переводов — `alexdotby/webguard`. `PhpMessageSource` строит путь
+как `<basePath>/<lang>/<категория>.php`, поэтому файлы лежат вложенно:
+`src/messages/ru-RU/alexdotby/webguard.php`.
+
+Источник регистрируется автоматически в `Webguard::registerTranslations()`
+(документация `yii\i18n\I18N::$translations` прямо предусматривает это для
+расширений), так что `Yii::t()` работает сразу. Если приложение уже настроило
+эту категорию, она не переопределяется.
+
+```php
+echo Yii::t('alexdotby/webguard', 'Или подтвердите, что вы не робот:');
+```
+
+Добавление языка — файл `src/messages/<lang>/alexdotby/webguard.php`
+с массивом `['оригинал' => 'перевод']`.
+
+---
+
+## Совместимость с PHP 7.1
+
+Код переписан под 7.1.33: убраны все конструкции 7.2+/8.x.
+
+| Было (PHP 8) | Стало (PHP 7.1) |
+|---|---|
+| промоушен в конструкторе | обычные свойства + присваивание |
+| `readonly`-свойства | приватные поля + геттеры (`RequestContext`) |
+| `never` | `@return void` + `Yii::$app->end()` |
+| union-типы | без объявления типа, тип в `@return` |
+| `mixed` | без объявления типа |
+| nullable-типы в свойствах | без типа, `null` по умолчанию |
+| типизированные свойства (78 шт.) | без типов, типы в PHPDoc |
+| `?->` (nullsafe) | явные проверки `!== null` |
+| `match` | `if` / `switch` |
+| `str_contains` / `str_starts_with` / `str_ends_with` | `strpos(...) !== false` / `strpos(...) === 0` / `substr()` |
+| стрелочные функции `fn()` | обычные замыкания |
+| `??=` | явное присваивание |
+| `catch (E)` без переменной | `catch (E $e)` |
+| запятая после закрывающего heredoc-маркера | значение сначала в переменную |
+
+Что **можно** и используется (проверено на 7.1.33): nullable-типы параметров,
+`void`, `iterable`, `[$a, $b] = ...`, множественный `catch (A | B $e)`,
+видимость констант класса, `finally`, `Closure::fromCallable`.
+
+Три места, где 7.1 вела себя неожиданно:
+
+1. **Запятая после закрывающего heredoc-маркера — ошибка** (PHP 7.3+).
+   Проявилось в `config/webguard.php`; многострочные значения присваиваются
+   переменным до массива.
+2. **`array_merge(null, [...])` молча возвращает `null`** — из-за потерянного
+   `<?php` в конфиге тесты падали с `TypeError`, хотя `php -l` был чист.
+3. **Интерфейс без возвращаемого типа + реализация с `: bool` — допустимо**,
+   обратное (убрать тип у наследника) — fatal error. Это определило сигнатуру
+   `GuardInterface::check()`.
+
+### Почему такие constraint'ы
+
+**`yiisoft/yii2: ^2.0.13`.** Все API, которые использует пакет
+(`Request::$ipHeaders`, `Request::$trustedHosts`, `Container::setSingleton`,
+`TagDependency::invalidate`, `getModule/setModule`) есть уже в 2.0.13.
+Единственное расхождение — `yii\web\Cookie::$sameSite` (появился в 2.0.21),
+поэтому `BypassCookie` проверяет поддержку в рантайме и при необходимости
+формирует `Set-Cookie` вручную.
+
+**`yiisoft/yii2-httpclient: ^2.0.6`.** Ограничение держится низким, чтобы
+пакет ставился на проекты с зафиксированной старой версией. Ранее стояло
+`^2.0.16` из-за бага в `Response::getIsOk()`: до 2.0.16 метод использовал
+`strncmp('20', $statusCode, 2)` и считал успешными только 200–209. Теперь
+`CaptchaService::isSuccessfulResponse()` проверяет диапазон 2xx сам.
+Версии 2.0.0–2.0.5 отсечены: в них не было каталога `src/`.
+
+**`symfony/process: ^3.4 || ^4.0 || ^5.0 || ^6.0 || ^7.0`.** Команда
+передаётся массивом аргументов (`new Process(['whois', $ip])`) — безопаснее
+строки с шеллом. Поддержано во всех ветках начиная с 3.4: в 3.4–6.x
+конструктор принимает строку или массив, в 7.x массив стал единственным
+вариантом.
+
+Проверено на реальных зависимостях:
+
+| Версия | Проверка |
+|---|---|
+| yii2 2.0.18 | полный прогон: автозагрузка, cookie, bootstrap, i18n, миграции на sqlite |
+| yii2 2.0.13, 2.0.49.4 | статическая сверка API по исходникам |
+| httpclient 2.0.6, 2.0.10 | установка и работа при зафиксированной версии |
+| symfony/process 3.4.47, 4.4.44 | **запуск кода пакета**: массив аргументов, таймаут, коды возврата |
+| symfony/process 5.x/6.x/7.x | сверка API по исходникам |
+
+---
+
+## Тесты
+
+```bash
+composer install
+vendor/bin/phpunit --configuration tests/phpunit.xml
+```
+
+Без composer (на голом PHP 7.1):
+
+```bash
+php tests/manual/run-tests.php        # 28 юнит-тестов
+php tests/manual/smoke-priority.php   # 12 проверок приоритетов конвейера
+php tests/manual/smoke-nginx.php      # 33 проверки генератора nginx
+python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
+python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
+```
+
+Отдельно покрыты:
+
+* CIDR IPv4/IPv6, включая `/25`, несовпадение семейств и битый ввод;
+* маски URL — вхождение против заякоренного wildcard (семантика совпадает
+  с генератором nginx, иначе PHP и nginx блокировали бы разное);
+* приоритеты в сгенерированном конфиге: URL-blacklist **после** IP-whitelist,
+  self-exclusion **после** фиксации `log_block`;
+* приоритеты конвейера: URL из белого списка снимает URL-блокировку,
+  URL-чёрный список блокирует даже белый IP, кука `_bypass` пропускает всё,
+  UTM и Referrer ставят куку, IP-правило — нет, гео пропускает роботов.
+
+`check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
+Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`
+(линтер молчит, `require` возвращает `1` вместо массива) и запятая после
+закрывающего heredoc-маркера.
+
+---
+
+## Отличия от Joomla-плагина
+
+| Joomla 2.5 | Yii2 |
+|---|---|
+| `onAfterInitialise()` | `BootstrapInterface` → `EVENT_BEFORE_REQUEST` |
+| `JRegistry $params` | `Settings` (дефолты + БД + `TagDependency`) |
+| массив `$ctx` из `$_SERVER` | `RequestContext` + `ContextFactory` |
+| `JFactory::getApplication()->isAdmin()` | `except` по pathInfo + `isConsoleRequest` |
+| колбэки + `echo` + `jexit()` | `Blocker` → `Yii::$app->response` + `end()` |
+| `#__advanced_webguard_cache` | `Yii::$app->cache` + `TagDependency` |
+| `insertObject()` в лог | AR-модель `WebguardLog` |
+| `mt_rand(1,100)`-очистка | команда `webguard/clean` в cron |
+| `file_get_contents` + `stream_context` | `yii\httpclient\Client` |
+| `exec('sudo nginx -t')` из web | `symfony/process` из CLI |
+| `shell_exec('whois ...')` | `Process` с таймаутом |
+| XML `<config><fields>` | `SettingsForm` с `rules()` |
+| `onExtensionAfterSave` + `params_hash` | `Settings::EVENT_AFTER_SAVE` |
+| `.ini` языковые файлы | `Yii::t('alexdotby/webguard', ...)` |
+| `JPATH_SITE` | `Yii::getAlias('@webroot')` |
+
+Не перенесён мёртвый код: `Blacklist::check()`,
+`buildBlockResponsePayload()`, сравнение `params_hash`, а также расхождения
+дефолтов XML ↔ код — теперь дефолт объявлен один раз в `config/webguard.php`.
+
+---
+
+## Подводные камни
+
+1. **Заголовок страны подделываемый.** Guard читает
+   `X-Geoip-Country-Code`, который должен ставить только ваш nginx.
+   Если приложение доступно напрямую, geoblock обходится одним заголовком.
+2. **`Request::$trustedHosts` обязателен** за прокси — иначе `getUserIP()`
+   вернёт подделанный `X-Forwarded-For`.
+3. **`Yii::$app->end()` внутри `EVENT_BEFORE_REQUEST`** корректен: response
+   отправляется один раз. Не вызывайте `send()` перед `end()`.
+4. **Исключения — по pathInfo**, не по route: на этом событии маршрут не
+   разрешён.
+5. **DNS/WHOIS медленные.** Reverse DNS до 5 с, WHOIS — внешний процесс.
+   Держите negative cache; под нагрузкой вынесите `botdetect` в nginx.
+6. **Персональные данные.** Журнал хранит IP/UA/Referer — задайте
+   `logger_db_ttl` и анонимизируйте выгрузки.
+7. **Порядок проверок менять нельзя** без пересмотра приоритетов в
+   `NginxConfigBuilder::bypassLogic()` — иначе nginx и PHP разойдутся.
+8. **`geoip_var` настраивается.** В плагине переменная была захардкожена
+   (`$geoip2_data_country_code`); здесь задаётся под вашу сборку nginx.
+9. **Настройки не хранят в `vendor/`.** Composer перезаписывает пакет.
+10. **`controllerNamespace` в `Module::init()`** задаётся **до**
+    `parent::init()`: иначе `yii\base\Module::init()` подставит свой
+    `...\controllers`, и админка будет отдавать 404.

@@ -8,10 +8,10 @@
  * «в среднем раз на сто запросов».
  *
  * Примеры:
- *   yii webguard/clean                    # журнал + кэши
+ *   yii webguard/clean                          # журнал + кэши
  *   yii webguard/clean --logs-only
  *   yii webguard/clean --cache-only
- *   yii webguard/flush-bot-cache
+ *   yii webguard/clean/flush-bot-cache          # только кэш проверок ботов
  *
  * @package alexdotby\webguard\Console
  */
