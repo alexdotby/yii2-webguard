@@ -14,6 +14,8 @@
 
 namespace alexdotby\webguard\Console;
 
+use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
+use alexdotby\webguard\Service\Nginx\NginxSync;
 use alexdotby\webguard\Service\Settings;
 use alexdotby\webguard\Webguard;
 use Yii;
@@ -227,6 +229,9 @@ class DoctorController extends Controller
             );
         }
 
+        // --- 7. Синхронизация nginx -------------------------------------------
+        $this->printSyncStatus($problems);
+
         // --- Итог --------------------------------------------------------------
         $this->stdout("\n" . str_repeat('=', 60) . "\n");
 
@@ -246,17 +251,116 @@ class DoctorController extends Controller
     }
 
     /**
-     * Печатает оверрайды настроек, сохранённые в БД (админка).
+     * Печатает состояние синхронизации nginx.
      *
-     * Это ответ на вопрос «почему моя правка в params не действует»:
-     * Settings::all() накладывает строки webguard_setting ПОВЕРХ defaults,
-     * поэтому значение из админки перебивает params-local.php. Проверено
-     * на живой БД: params=451, в таблице 418 -> Settings отдаёт 418.
+     * Отвечает на вопрос «почему sync-nginx пишет “Синхронизация выключена”».
+     * Сообщение печатается, когда NginxSync::sync() вернул executed=false,
+     * а это происходит при geoblock_sync_server = 0. Значение читается через
+     * Settings, то есть с учётом оверрайдов и кэша — поэтому в отчёте оно
+     * может расходиться с params.
+     *
+     * Дополнительно проверяем записываемость каталогов: без прав на запись
+     * команда отработает, но файлы не создастся.
+     *
+     * @param string[] $problems
+     * @return void
+     */
+    protected function printSyncStatus(array &$problems)
+    {
+        $this->stdout("\n7. Синхронизация nginx\n", Console::FG_YELLOW);
+
+        try {
+            /** @var Settings $settings */
+            $settings = Yii::$container->get(Settings::class);
+            $enabled  = $settings->bool('geoblock_sync_server');
+        } catch (\Exception $e) {
+            $this->line(false, 'Settings: ' . $e->getMessage());
+
+            return;
+        }
+
+        $this->line($enabled, 'geoblock_sync_server = ' . var_export($enabled, true));
+
+        if (!$enabled) {
+            $this->stdout(
+                "     Именно поэтому sync-nginx отвечает «Синхронизация выключена».\n"
+                . "     Значение берётся из Settings (params + оверрайды + кэш),\n"
+                . "     поэтому сверьтесь с разделом 4: если там params говорит 1,\n"
+                . "     а здесь false — виноват оверрайд в БД или устаревший кэш.\n",
+                Console::FG_YELLOW
+            );
+
+            $problems[] = 'geoblock_sync_server = 0 в действующих настройках, '
+                . 'поэтому sync-nginx ничего не записывает. Включите '
+                . 'geoblock_sync_server = 1 (в params-local.php или в админке) '
+                . 'и выполните yii webguard/clean --cache-only.';
+
+            return;
+        }
+
+        // Проверяем пути, которые будет писать sync-файлы.
+        try {
+            $builder = Yii::$container->get(NginxConfigBuilder::class);
+            $opts    = $builder->options();
+        } catch (\Exception $e) {
+            $this->line(false, 'не удалось получить пути: ' . $e->getMessage());
+
+            return;
+        }
+
+        $paths = [
+            'maps'        => $opts['mapsPath'],
+            'location'    => $opts['confPath'],
+            'block html'  => $opts['blockHtmlPath'],
+            'log'         => $settings->string('geoblock_sync_log_path', ''),
+        ];
+
+        foreach ($paths as $label => $path) {
+            $path = (string) $path;
+            if ($path === '') {
+                continue;
+            }
+
+            $dir = is_dir($path) ? $path : dirname($path);
+            $dirWritable = is_dir($dir) && is_writable($dir);
+
+            $this->line(
+                $dirWritable,
+                sprintf('%s: %s', $label, $path) . ($dirWritable ? '' : ' — каталог не доступен на запись')
+            );
+
+            if (!$dirWritable) {
+                $problems[] = 'Каталог для ' . $label . ' не доступен на запись: ' . $dir
+                    . '. Файлы nginx не будут созданы — проверьте владельца и права '
+                    . '(см. README §6).';
+            }
+        }
+
+        $this->stdout(
+            "     exec() для nginx -t/reload: "
+            . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
+            Console::FG_GREY
+        );
+    }
+
+    /**
+     * Печатает оверрайды настроек, сохранённые в БД (админка), и состояние кэша.
+     *
+     * Это ответ на вопрос «почему моя правка в params не действует».
+     * Две независимые причины, и их важно различать:
+     *
+     *   1. В БД есть строка webguard_setting — Settings::all() накладывает её
+     *      ПОВЕРХ defaults, поэтому значение из админки перебивает params.
+     *   2. В КЭШЕ лежит устаревшая запись оверрайдов. Settings читает оверрайды
+     *      через Yii::$app->cache, и до версии 1.0.1 ключ был константой
+     *      с бесконечным TTL: правка params-local.php не инвалидировала кэш,
+     *      и Settings продолжал отдавать старые значения. Проверено: params=1,
+     *      таблица пуста, а Settings::bool() возвращал false.
      *
      * Метод ничего не бросает: до миграции таблицы может не быть.
      *
-     * @param Settings  $settings
-     * @param string[]  $problems
+     * @param Settings $settings
+     * @param string[] $problems
      * @return void
      */
     protected function printDbOverrides(Settings $settings, array &$problems)
@@ -265,46 +369,72 @@ class DoctorController extends Controller
             return; // про отсутствие БД скажет раздел 5
         }
 
-        try {
-            $rows = (new \yii\db\Query())
-                ->select(['key', 'value'])
-                ->from($settings->tableName)
-                ->all(Yii::$app->db);
-        } catch (\Exception $e) {
-            // Таблицы ещё нет — это нормально до миграции.
-            return;
-        }
+        $diag = $settings->diagnoseOverrides();
+        $rows = $diag['db'];
 
         if ($rows === []) {
             $this->stdout(
                 "     в webguard_setting нет оверрайдов — действуют params и дефолты\n",
                 Console::FG_GREY
             );
+        } else {
+            $this->stdout(
+                '     в БД ' . count($rows) . " оверрайд(ов) — они ПЕРЕБИВАЮТ params:\n",
+                Console::FG_YELLOW
+            );
 
-            return;
+            foreach ($rows as $key => $value) {
+                $this->stdout('       ' . $key . ' = ' . self::shorten($value) . "\n");
+            }
+
+            $problems[] = 'В таблице webguard_setting есть оверрайды (' . count($rows)
+                . ' шт.) — они перекрывают params. Значения из params-local.php '
+                . 'не действуют для этих ключей, пока оверрайды не удалены.';
         }
 
-        $this->stdout(
-            '     ВНИМАНИЕ: в БД ' . count($rows) . " оверрайд(ов) — они ПЕРЕБИВАЮТ params:\n",
-            Console::FG_YELLOW
-        );
+        // Состояние кэша — вторая, менее очевидная причина.
+        if ($diag['stale']) {
+            $this->stdout(
+                "     !!! В КЭШЕ устаревшая запись оверрайдов — она ПЕРЕБИВАЕТ и params, и БД:\n",
+                Console::FG_RED
+            );
+            $this->stdout(
+                '       ' . self::shorten($diag['cached']) . "\n"
+                . "     Сбросьте кэш: yii webguard/clean --cache-only\n",
+                Console::FG_RED
+            );
 
-        foreach ($rows as $row) {
-            $key = (string) $row['key'];
-            $this->stdout('       ' . $key . ' = ' . self::shorten($row['value']) . "\n");
+            $problems[] = 'Кэш оверрайдов настроек устарел — Settings отдаёт значения, '
+                . 'которых нет ни в params, ни в БД. Выполните: '
+                . 'yii webguard/clean --cache-only';
+        } else {
+            $this->stdout(
+                "     кэш оверрайдов актуален (ключ зависит от params)\n",
+                Console::FG_GREY
+            );
         }
 
-        $this->stdout(
-            "     Чтобы значение из params-local.php вступило в силу, удалите\n"
-            . "     соответствующий оверрайд в админке или напрямую:\n"
-            . "       DELETE FROM webguard_setting WHERE `key` = '<ключ>';\n"
-            . "     после этого: yii webguard/flush-bot-cache (сбросит кэш настроек)\n",
-            Console::FG_YELLOW
-        );
+        // Запись под старым ключом (до 1.0.1) уже не читается, но объясняет
+        // симптом «поправил params, а настройка не изменилась».
+        if ($diag['legacy'] !== null) {
+            $this->stdout(
+                "     найдена запись под старым ключом кэша (до 1.0.1): "
+                . self::shorten($diag['legacy']) . "\n"
+                . "     она больше не читается, но почистите кэш, чтобы не путала:\n"
+                . "       yii webguard/clean --cache-only\n",
+                Console::FG_YELLOW
+            );
+        }
 
-        $problems[] = 'В таблице webguard_setting есть оверрайды (' . count($rows)
-            . ' шт.) — они перекрывают params. Значения из params-local.php '
-            . 'не действуют для этих ключей, пока оверрайды не удалены.';
+        if ($rows !== []) {
+            $this->stdout(
+                "     Чтобы значение из params-local.php вступило в силу, удалите\n"
+                . "     соответствующий оверрайд в админке или напрямую:\n"
+                . "       DELETE FROM webguard_setting WHERE `key` = '<ключ>';\n"
+                . "     после этого: yii webguard/clean --cache-only\n",
+                Console::FG_YELLOW
+            );
+        }
     }
 
     /**

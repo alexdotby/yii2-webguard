@@ -400,9 +400,56 @@ return [
 напрямую `DELETE FROM webguard_setting WHERE \`key\` = 'block_http_status';`,
 затем `yii webguard/flush-bot-cache`.
 
-**Причина №2 — кэш.** Оверрайды кэшируются под ключом
-`webguard:settings:overrides`. После правки `params` сбросьте кэш:
-`yii webguard/flush-bot-cache`.
+**Причина №2 — кэш.** Оверрайды кэшируются. Ключ кэша включает отпечаток
+`defaults` (то есть и `params`), поэтому после правки `params` значение
+применяется сразу. Но если запись осталась от версии **до 1.0.1** (ключ был
+константой с бесконечным TTL), кэш надо сбросить:
+
+```bash
+yii webguard/clean --cache-only
+```
+
+⚠️ **Только `clean`, не `flush-bot-cache`.** `flush-bot-cache` сбрасывает
+лишь кэш проверок ботов и настройки **не** трогает — проверено:
+
+| Команда | Сбрасывает кэш настроек |
+|---|---|
+| `yii webguard/clean --cache-only` | ✅ да |
+| `yii webguard/clean` | ✅ да |
+| `yii webguard/flush-bot-cache` | ❌ нет, только кэш ботов |
+
+`doctor` покажет, если найдена старая запись:
+
+```
+     найдена запись под старым ключом кэша (до 1.0.1): ...
+     она больше не читается, но почистите кэш, чтобы не путала:
+       yii webguard/clean --cache-only
+```
+
+#### Диагностика «Синхронизация выключена» в `sync-nginx`
+
+Сообщение `Синхронизация выключена (geoblock_sync_server = 0)` печатается,
+когда `NginxSync::sync()` вернул `executed = false`, а это бывает при
+`geoblock_sync_server = 0` **в действующих настройках**. Важно: значение
+читается через `Settings`, то есть с учётом оверрайдов БД и кэша — поэтому
+оно может расходиться с `params`. Реальный случай: в `params` стояло `1`,
+а команда сообщала о выключенной синхронизации, потому что в кэше лежала
+запись `{'geoblock_sync_server':'0'}` от прежних настроек.
+
+Раздел «7. Синхронизация nginx» в `doctor` показывает и флаг, и пути:
+
+```
+7. Синхронизация nginx
+   [ok]   geoblock_sync_server = true
+   [!!]   maps: /etc/nginx/conf.d/webguard-maps.auto.conf — каталог не доступен на запись
+   [!!]   location: /etc/nginx/conf.d/webguard-blocked.auto.conf — каталог не доступен на запись
+   [!!]   block html: /etc/nginx/conf.d/webguard/webguard-blocked.html — каталог не доступен на запись
+   [!!]   log: /var/log/nginx/webguard-block.log — каталог не доступен на запись
+     exec() для nginx -t/reload: разрешён
+```
+
+Проверка прав важна: даже при `geoblock_sync_server = 1` команда отработает,
+но файлы не создастся, если каталог недоступен на запись.
 
 **Причина №3 — `params` собран через `array_merge` и ключ затёрт.**
 `array_merge` перезаписывает одинаковые ключи, побеждает **последний**

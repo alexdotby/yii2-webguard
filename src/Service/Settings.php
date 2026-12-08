@@ -28,6 +28,15 @@ class Settings extends Component
 {
     const CACHE_TAG = 'webguard.settings';
 
+    /**
+     * @var string Ключ кэша оверрайдов из версий до 1.0.1 — БЕЗ отпечатка params.
+     *
+     * Из-за него правка params-local.php не действовала: запись в кэше имела
+     * бесконечный TTL, а ключ не зависел от params. Оставлен только для
+     * диагностики (см. diagnoseOverrides) — больше не читается.
+     */
+    const LEGACY_OVERRIDES_CACHE_KEY = 'webguard:settings:overrides';
+
     /** @var string Событие: настройки сохранены (вместо Joomla onExtensionAfterSave) */
     const EVENT_AFTER_SAVE = 'afterSave';
 
@@ -305,6 +314,12 @@ class Settings extends Component
     /**
      * Загружает оверрайды из БД (с кэшированием).
      *
+     * Ключ кэша включает отпечаток defaults, то есть и params['webguard'].
+     * Без этого правка params-local.php не давала эффекта: запись лежала
+     * в кэше с бесконечным TTL и ключом-константой, поэтому Settings
+     * продолжал отдавать старые значения (проверено: params=1, БД пуста,
+     * а Settings::bool() возвращал false — из-за кэша с '0').
+     *
      * @return array<string, mixed>
      */
     protected function loadOverrides()
@@ -318,7 +333,7 @@ class Settings extends Component
             return $this->queryOverrides();
         }
 
-        $key = 'webguard:settings:overrides';
+        $key = $this->overridesCacheKey();
 
         $cached = $cache->get($key);
         if ($cached !== false) {
@@ -329,6 +344,75 @@ class Settings extends Component
         $cache->set($key, $overrides, 0, new TagDependency(['tags' => [self::CACHE_TAG]]));
 
         return $overrides;
+    }
+
+    /**
+     * Ключ кэша оверрайдов, зависящий от defaults (включая params).
+     *
+     * @return string
+     */
+    public function overridesCacheKey()
+    {
+        return self::LEGACY_OVERRIDES_CACHE_KEY . ':' . md5(serialize($this->defaults));
+    }
+
+    /**
+     * Диагностика расхождения между БД, кэшем и params.
+     *
+     * Нужна, чтобы отличить «в БД есть оверрайд» от «в кэше лежит устаревшая
+     * запись»: doctor читает БД напрямую, а Settings — через кэш, поэтому
+     * картина может расходиться, и это выглядит как «params не действует».
+     *
+     * Отдельно проверяется запись под СТАРЫМ ключом (без отпечатка params):
+     * она уже не читается, но именно она была причиной «настройка из params
+     * не применяется» в версиях до 1.0.1, поэтому о ней стоит сообщить —
+     * чтобы человек понял, откуда взялся симптом, и почистил кэш.
+     *
+     * @return array{db: array<string,string>, cached: mixed, stale: bool, legacy: mixed}
+     */
+    public function diagnoseOverrides()
+    {
+        $db = [];
+        try {
+            $rows = (new \yii\db\Query())
+                ->select(['key', 'value'])
+                ->from($this->tableName)
+                ->all($this->db());
+            foreach ($rows as $row) {
+                $db[(string) $row['key']] = (string) $row['value'];
+            }
+        } catch (\Exception $e) {
+            // Таблицы нет — считаем пустой.
+        }
+
+        $cached = false;
+        $legacy = false;
+
+        if (Yii::$app !== null && Yii::$app->getCache() !== null) {
+            $cached = Yii::$app->getCache()->get($this->overridesCacheKey());
+            $legacy = Yii::$app->getCache()->get(self::LEGACY_OVERRIDES_CACHE_KEY);
+
+            if ($cached === false) {
+                $cached = null;
+            }
+            if ($legacy === false) {
+                $legacy = null;
+            }
+        }
+
+        // Устаревшей считаем запись, чьи значения расходятся с БД.
+        $stale = false;
+        if (is_array($cached)) {
+            foreach ($cached as $k => $v) {
+                $inDb = array_key_exists($k, $db);
+                if (!$inDb || $db[$k] !== (string) $v) {
+                    $stale = true;
+                    break;
+                }
+            }
+        }
+
+        return ['db' => $db, 'cached' => $cached, 'stale' => $stale, 'legacy' => $legacy];
     }
 
     /**
