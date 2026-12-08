@@ -72,9 +72,6 @@ class Settings extends Component
     /**
      * Собирает настройки: config/webguard.php пакета + params['webguard'].
      *
-     * Источники СЛИВАЮТСЯ: частичный набор в params переопределяет только
-     * указанные ключи и не обнуляет остальные 60+ настроек.
-     *
      * @return array<string, mixed>
      */
     protected function loadFallbackDefaults()
@@ -95,7 +92,41 @@ class Settings extends Component
             return $base;
         }
 
-        return array_merge($base, $fromParams);
+        return self::mergeDefaults($base, $fromParams);
+    }
+
+    /**
+     * Сливает базовые дефолты с переопределениями из params.
+     *
+     * Ключи, которых нет в базе, ИГНОРИРУЮТСЯ и пишутся в warning-лог.
+     * Это согласовано с save(), который тоже «принимает только известные
+     * ключи»: иначе опечатка вида geoblok_enabled создавала новый ключ,
+     * он попадал в Settings::all() (68 ключей вместо 67) и навсегда
+     * сохранялся в БД как мёртвый мусор.
+     *
+     * Если база пуста (config/webguard.php недоступен), фильтровать нечем —
+     * возвращаем переопределения целиком, чтобы настройки не пропали.
+     *
+     * @param array<string, mixed> $base
+     * @param array<string, mixed> $overrides
+     * @return array<string, mixed>
+     */
+    public static function mergeDefaults(array $base, array $overrides)
+    {
+        if ($base === [] || $overrides === []) {
+            return $overrides === [] ? $base : $overrides;
+        }
+
+        $unknown = array_diff(array_keys($overrides), array_keys($base));
+        if ($unknown !== []) {
+            Yii::warning(
+                'WebGuard: неизвестные ключи в params[\'webguard\'] проигнорированы: '
+                . implode(', ', $unknown),
+                'webguard'
+            );
+        }
+
+        return array_merge($base, array_intersect_key($overrides, $base));
     }
 
     /**

@@ -105,11 +105,67 @@ class DoctorController extends Controller
         // --- 4. Настройки ------------------------------------------------------
         $this->stdout("\n4. Настройки\n", Console::FG_YELLOW);
 
+        // Откуда взялись настройки. После того как params['webguard'] стало
+        // СЛИВАТЬСЯ с дефолтами пакета, счётчик ключей сам по себе ничего не
+        // доказывает: 67 ключей получаются и без params. Поэтому отдельно
+        // показываем наличие params['webguard'] и переопределённые ключи.
+        $paramsWg = isset(Yii::$app->params['webguard']) ? Yii::$app->params['webguard'] : null;
+
+        $pkgFile     = dirname(__DIR__, 2) . '/config/webguard.php';
+        $pkgDefaults = is_file($pkgFile) ? require $pkgFile : [];
+        if (!is_array($pkgDefaults)) {
+            $pkgDefaults = [];
+        }
+
+        if ($paramsWg === null) {
+            $this->line(false, "params['webguard'] НЕ задан — работают только дефолты пакета");
+            $this->stdout(
+                "     Ваши переопределения не применяются.\n"
+                . "     Частая причина: правки внесены в vendor/.../config/webguard.php —\n"
+                . "     composer update их стирает. Задавайте настройки в params-local.php\n"
+                . "     (README §5 «Где хранить настройки»).\n",
+                Console::FG_YELLOW
+            );
+        } elseif (!is_array($paramsWg)) {
+            $this->line(false, "params['webguard'] задан, но это не массив: " . gettype($paramsWg));
+            $problems[] = "params['webguard'] должен быть массивом вида ['ключ' => значение].";
+        } else {
+            $this->line(true, "params['webguard'] задан: ключей " . count($paramsWg));
+
+            $diff = [];
+            foreach ($paramsWg as $k => $v) {
+                if (!array_key_exists($k, $pkgDefaults) || $pkgDefaults[$k] !== $v) {
+                    $diff[$k] = $v;
+                }
+            }
+
+            if ($diff === []) {
+                $this->stdout(
+                    "     значения совпадают с дефолтами пакета — фактических переопределений нет\n",
+                    Console::FG_GREY
+                );
+            } else {
+                $this->stdout('     переопределяют дефолты: ' . count($diff) . " ключ(ей)\n");
+                foreach ($diff as $k => $v) {
+                    $this->stdout('       ' . $k . ' = ' . self::shorten($v) . "\n");
+                }
+            }
+
+            $unknown = array_diff(array_keys($paramsWg), array_keys($pkgDefaults));
+            if ($unknown !== []) {
+                $this->stdout(
+                    '     неизвестные ключи (опечатка? игнорируются): '
+                    . implode(', ', array_slice($unknown, 0, 10)) . "\n",
+                    Console::FG_YELLOW
+                );
+            }
+        }
+
         try {
             /** @var Settings $settings */
             $settings = Yii::$container->get(Settings::class);
             $all = $settings->all();
-            $this->line($all !== [], 'ключей настроек: ' . count($all));
+            $this->line($all !== [], 'итоговых ключей настроек: ' . count($all));
 
             if ($all === []) {
                 $problems[] = 'Настройки пусты: ни params[\'webguard\'], ни config/webguard.php '
@@ -120,6 +176,12 @@ class DoctorController extends Controller
                 $this->line(true, 'captcha_enabled = ' . var_export($settings->bool('captcha_enabled'), true));
                 $this->line(true, 'geoblock_sync_server = ' . var_export($settings->bool('geoblock_sync_server'), true));
             }
+
+            // Оверрайды из БД имеют НАИВЫСШИЙ приоритет: Settings::all()
+            // накладывает строки таблицы webguard_setting ПОВЕРХ defaults.
+            // Поэтому значение, сохранённое в админке, перебивает params —
+            // и правка в params-local.php «не действует», пока оверрайд жив.
+            $this->printDbOverrides($settings, $problems);
         } catch (\Exception $e) {
             $this->line(false, 'Settings: ' . $e->getMessage());
             $problems[] = 'Не удалось создать Settings: ' . $e->getMessage();
@@ -184,6 +246,68 @@ class DoctorController extends Controller
     }
 
     /**
+     * Печатает оверрайды настроек, сохранённые в БД (админка).
+     *
+     * Это ответ на вопрос «почему моя правка в params не действует»:
+     * Settings::all() накладывает строки webguard_setting ПОВЕРХ defaults,
+     * поэтому значение из админки перебивает params-local.php. Проверено
+     * на живой БД: params=451, в таблице 418 -> Settings отдаёт 418.
+     *
+     * Метод ничего не бросает: до миграции таблицы может не быть.
+     *
+     * @param Settings  $settings
+     * @param string[]  $problems
+     * @return void
+     */
+    protected function printDbOverrides(Settings $settings, array &$problems)
+    {
+        if (!Yii::$app->has('db')) {
+            return; // про отсутствие БД скажет раздел 5
+        }
+
+        try {
+            $rows = (new \yii\db\Query())
+                ->select(['key', 'value'])
+                ->from($settings->tableName)
+                ->all(Yii::$app->db);
+        } catch (\Exception $e) {
+            // Таблицы ещё нет — это нормально до миграции.
+            return;
+        }
+
+        if ($rows === []) {
+            $this->stdout(
+                "     в webguard_setting нет оверрайдов — действуют params и дефолты\n",
+                Console::FG_GREY
+            );
+
+            return;
+        }
+
+        $this->stdout(
+            '     ВНИМАНИЕ: в БД ' . count($rows) . " оверрайд(ов) — они ПЕРЕБИВАЮТ params:\n",
+            Console::FG_YELLOW
+        );
+
+        foreach ($rows as $row) {
+            $key = (string) $row['key'];
+            $this->stdout('       ' . $key . ' = ' . self::shorten($row['value']) . "\n");
+        }
+
+        $this->stdout(
+            "     Чтобы значение из params-local.php вступило в силу, удалите\n"
+            . "     соответствующий оверрайд в админке или напрямую:\n"
+            . "       DELETE FROM webguard_setting WHERE `key` = '<ключ>';\n"
+            . "     после этого: yii webguard/flush-bot-cache (сбросит кэш настроек)\n",
+            Console::FG_YELLOW
+        );
+
+        $problems[] = 'В таблице webguard_setting есть оверрайды (' . count($rows)
+            . ' шт.) — они перекрывают params. Значения из params-local.php '
+            . 'не действуют для этих ключей, пока оверрайды не удалены.';
+    }
+
+    /**
      * Печатает строку результата.
      *
      * @param bool   $ok
@@ -194,5 +318,34 @@ class DoctorController extends Controller
     {
         $this->stdout($ok ? '   [ok]   ' : '   [!!]   ', $ok ? Console::FG_GREEN : Console::FG_RED);
         $this->stdout($text . "\n");
+    }
+
+    /**
+     * Короткое представление значения настройки для вывода в консоль.
+     *
+     * Нужно, чтобы многострочные значения (block_page_template, список ботов)
+     * не разрывали вывод: показываем первую строку и число строк.
+     *
+     * @param mixed $value
+     * @return string
+     */
+    protected static function shorten($value)
+    {
+        if (is_bool($value)) {
+            return var_export($value, true);
+        }
+
+        if (is_array($value)) {
+            return 'array(' . count($value) . ') ' . self::shorten(implode(', ', array_slice($value, 0, 3)));
+        }
+
+        $str = (string) $value;
+        $str = str_replace(["\r\n", "\r", "\n"], [' | ', ' | ', ' | '], $str);
+
+        if (mb_strlen($str) > 60) {
+            $str = mb_substr($str, 0, 60) . '…';
+        }
+
+        return $str === '' ? "''" : $str;
     }
 }

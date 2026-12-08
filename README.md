@@ -352,6 +352,87 @@ return [
 `geoblock_countries`. Исправлено; поведение проверено на всех формах
 переопределений (скаляр, строка, массив, пресет, несколько сразу).
 
+Неизвестные ключи (опечатки) игнорируются с записью в `Yii::warning`
+по каналу `webguard` — они не создают мёртвых настроек.
+
+### Как проверить, что params подхватываются
+
+**Основной способ — `yii webguard/doctor`.** Раздел «4. Настройки»
+показывает всё сразу:
+
+```
+4. Настройки
+   [ok]   params['webguard'] задан: ключей 2
+     переопределяют дефолты: 2 ключ(ей)
+       geoblock_enabled = 1
+       block_http_status = 451
+   [ok]   итоговых ключей настроек: 67
+   [ok]   block_http_status = 451        <- применено
+   [ok]   geoblock_enabled = true        <- применено
+     в webguard_setting нет оверрайдов — действуют params и дефолты
+```
+
+Если `params` не подхватились, вы увидите:
+
+```
+   [!!]   params['webguard'] НЕ задан — работают только дефолты пакета
+     Ваши переопределения не применяются.
+```
+
+**Счётчик ключей сам по себе ничего не доказывает:** 67 ключей получаются
+и без `params` (это дефолты пакета). Смотрите именно на строку
+`params['webguard'] задан` и на список переопределённых ключей.
+
+#### Почему params «не действуют», хотя файл заполнен
+
+**Причина №1 — оверрайд в БД.** `Settings::all()` накладывает строки
+таблицы `webguard_setting` **поверх** `params`, поэтому значение,
+сохранённое в админке, перебивает `params-local.php`. Проверено на живой
+БД: `params` = 451, в таблице `418` → `Settings` отдаёт **418**. `doctor`
+предупреждает об этом явно:
+
+```
+     ВНИМАНИЕ: в БД 1 оверрайд(ов) — они ПЕРЕБИВАЮТ params:
+       block_http_status = 418
+```
+
+Удалить оверрайд: в админке (сохранить значение из `params`) либо
+напрямую `DELETE FROM webguard_setting WHERE \`key\` = 'block_http_status';`,
+затем `yii webguard/flush-bot-cache`.
+
+**Причина №2 — кэш.** Оверрайды кэшируются под ключом
+`webguard:settings:overrides`. После правки `params` сбросьте кэш:
+`yii webguard/flush-bot-cache`.
+
+**Причина №3 — `params` собран через `array_merge` и ключ затёрт.**
+`array_merge` перезаписывает одинаковые ключи, побеждает **последний**
+массив. Если `webguard` есть в двух файлах, ранее слитый ключ исчезнет:
+
+```php
+$common = ['webguard' => ['geoblock_enabled' => 1]];
+$local  = ['webguard' => ['block_http_status' => 451]];
+
+array_merge($common, $local);   // ['webguard' => ['block_http_status' => 451]]
+                                //   geoblock_enabled ПОТЕРЯН — вложенные
+                                //   массивы НЕ сливаются, ключ заменён целиком
+```
+
+Проверить фактические `params` без пакета:
+
+```bash
+# console
+php -r 'require "vendor/autoload.php"; require "vendor/yiisoft/yii2/Yii.php"; \
+  $c = require "console/config/main.php"; \
+  var_dump(isset($c["params"]["webguard"]), array_keys((array)($c["params"]["webguard"] ?? [])));'
+```
+
+**Причина №4 — файл не подключён.** Проверьте, что нужный `params-local.php`
+реально читается в точке входа (`frontend/web/index.php`,
+`console/config/main.php`) — в шаблоне advanced они подключаются через
+`ArrayHelper::merge(...)` в `web/index.php` и `yii`, а в консольном
+`main.php` — через `array_merge(require ...)`. Если вы добавили
+`params-local.php`, но не добавили его в этот список, файл не читается.
+
 ---
 
 ## 6. nginx

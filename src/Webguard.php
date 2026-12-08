@@ -209,7 +209,9 @@ class Webguard extends Component implements BootstrapInterface
             return $base;
         }
 
-        return array_merge($base, $overrides);
+        // Неизвестные ключи отбрасываются (см. Settings::mergeDefaults):
+        // опечатка не должна создавать мёртвый ключ в настройках.
+        return Settings::mergeDefaults($base, $overrides);
     }
 
     /**
