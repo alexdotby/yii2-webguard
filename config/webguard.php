@@ -71,9 +71,11 @@ feedfetcher-google:googlebot.com,google.com
 google-inspectiontool:googlebot.com,google.com
 google-read-aloud:googlebot.com,google.com
 googlebot:googlebot.com,google.com
+googleimageproxy:googlebot.com,google.com
 googleother:googlebot.com,google.com
 gptbot:openai.com
 ia_archiver:archive.org
+letsencrypt.org:letsencrypt.org
 linkedinbot:linkedin.com
 mail.ru_bot:mail.ru
 mediapartners-google:googlebot.com,google.com
@@ -89,6 +91,7 @@ pinterestbot:pinterest.com
 qwantify:qwant.com
 redditbot:reddit.com
 seznambot:seznam.cz
+schema.org:schema.org,validator.schema.org,google.com
 skypeuripreview:skype.com,microsoft.com
 slack-imgproxy:slack.com
 slackbot-linkexpanding:slack.com
@@ -97,7 +100,7 @@ sogou:sogou.com
 storebot-google:googlebot.com,google.com
 telegrambot:telegram.org
 viber:viber.com
-vkshare:vk.com,vk.ru
+vkshare:vk.com,vk.ru,di-net.ru
 whatsapp:whatsapp.com,facebook.com,fb.com
 yandexaccessibilitybot:yandex.ru,yandex.com,yandex.net
 yandexblogs:yandex.ru,yandex.com,yandex.net
@@ -106,6 +109,7 @@ yandexfavicons:yandex.ru,yandex.com,yandex.net
 yandeximageresizer:yandex.ru,yandex.com,yandex.net
 yandeximages:yandex.ru,yandex.com,yandex.net
 yandexmedia:yandex.ru,yandex.com,yandex.net
+yandexmetrika:yandex.ru,yandex.com,yandex.net
 yandexmobilebot:yandex.ru,yandex.com,yandex.net
 yandexrenderresourcesbot:yandex.ru,yandex.com,yandex.net
 yandexturbo:yandex.ru,yandex.com,yandex.net
