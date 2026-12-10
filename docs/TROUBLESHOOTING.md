@@ -233,6 +233,64 @@ nginx -t && nginx -s reload
 
 ---
 
+## Страница блокировки отдаёт 404
+
+Симптом: PHP-блокировка работает, а при блокировке на уровне nginx вместо
+страницы «Подтвердите, что вы не робот» приходит 404. Файл при этом создан,
+и `yii webguard/sync-nginx` отчитался об успехе.
+
+Причина: `rewrite` только **меняет URI**, а файл nginx ищет относительно
+`root` вашего `server{}`. Если вычисленный путь и URI расходятся, файл не
+находится.
+
+Исторический дефект (до `712634b`): при запуске `yii webguard/sync-nginx`
+**из консоли** алиас `@webroot` не определён — его ставит только
+`yii\web\Application`. Поэтому путь собирался от каталога conf-файла как
+`<confDir>/webguard/`, и при `geoblock_sync_conf_path =
+/etc/nginx/webguard/webguard-blocked.auto.conf` получалось
+
+```
+/etc/nginx/webguard/webguard/webguard-blocked.html   ← лишний подкаталог
+```
+
+а `rewrite` вёл на `/webguard/webguard-blocked.html`. Из админки (web-запрос,
+`@webroot` известен) файл ложился правильно — отсюда «в браузере работает,
+а после cron перестало».
+
+**Решение (начиная с версии с `location = <uri> { alias ...; }`).**
+Генератор теперь привязывает URI к файлу явно, поэтому `root` сайта на
+отдачу страницы не влияет, а запуск из cron безопасен:
+
+```nginx
+location = /webguard/webguard-blocked.html {
+    alias "/etc/nginx/webguard/webguard-blocked.html";
+}
+```
+
+Проверка:
+
+```bash
+php yii webguard/doctor          # раздел 7a: «Страница блокировки (URI -> файл)»
+```
+
+Раздел `7a` должен показать `[ok]` напротив строки с `alias`. Если там `[!!]`,
+значит конфиг на сервере старый — перезапишите его:
+
+```bash
+php yii webguard/sync-nginx --files-only
+php yii webguard/sync-nginx
+```
+
+Если страница блокировки всё ещё 404, проверьте, что `blocked`-файл
+подключён **на уровне `server{}`**, а не внутри `location{}`: в новом конфиге
+есть блок `location{}`, и nginx в ответ на вложение скажет
+`"location" directive is not allowed here`.
+
+Где лежит HTML-файл, задаёт ключ `webroot` (по умолчанию пусто — рядом
+с conf-файлом). Задавать его не обязательно.
+
+---
+
 ## `unknown "webguard_geo_block" variable`
 
 `maps`-конфиг не подключён раньше `blocked`-конфига. Переменные

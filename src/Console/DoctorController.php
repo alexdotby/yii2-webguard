@@ -414,6 +414,11 @@ class DoctorController extends Controller
             'log'      => $settings->string('geoblock_sync_log_path', ''),
         ], $problems);
 
+        // Согласованность URI страницы блокировки с её файлом и наличие
+        // привязки alias в конфиге. Без этого рассинхрон даёт 404 на странице
+        // блокировки, причём синхронизация отчитывается об успехе.
+        $this->printBlockPageBinding($opts, $problems);
+
         $this->stdout(
             "     exec() для nginx -t/reload: "
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
@@ -467,6 +472,90 @@ class DoctorController extends Controller
                 . 'Перенесите его за пределы document root (рекомендуется /etc/nginx/) '
                 . 'или закройте каталог в nginx (location ^~ ... { deny all; }).';
         }
+    }
+
+    /**
+     * Проверяет привязку страницы блокировки: URI и alias в файле на диске.
+     *
+     * Отвечает на вопрос «почему rewrite на страницу блокировки отдаёт 404».
+     * Проверяется РЕАЛЬНЫЙ файл `geoblock_sync_conf_path`, а не то, что
+     * сгенерировал бы текущий код: иначе диагностика была бы бесполезна —
+     * она всегда подтверждала бы сама себя и не заметила бы устаревший
+     * конфиг, записанный прежней версией пакета.
+     *
+     * Без директивы `location = <uri> { alias <файл>; }` nginx ищет страницу
+     * относительно root сайта, и при расхождении путей отдаёт 404 — при этом
+     * синхронизация отчитывается об успехе.
+     *
+     * Права на каталог здесь НЕ проверяются: это уже делает раздел 7
+     * (там же выводится blockHtmlPath).
+     *
+     * Метод ничего не бросает: он вызывается из диагностики.
+     *
+     * @param array<string, mixed> $opts Полный набор параметров генератора
+     * @param string[]             $problems
+     * @return void
+     */
+    protected function printBlockPageBinding(array $opts, array &$problems)
+    {
+        $this->stdout("\n7a. Страница блокировки (URI -> файл)\n", Console::FG_YELLOW);
+
+        if (empty($opts['blockPage'])) {
+            $this->stdout(
+                "     Страница блокировки выключена (geoblock_sync_block_page = 0):\n"
+                . "     отдаётся return <status>, статический файл не нужен.\n",
+                Console::FG_GREY
+            );
+
+            return;
+        }
+
+        $confPath = (string) $opts['confPath'];
+        $path     = (string) $opts['blockHtmlPath'];
+        $uri      = (string) $opts['blockHtmlUri'];
+
+        $this->line($path !== '', 'blockHtmlPath = ' . var_export($path, true));
+        $this->line($uri !== '' && $uri[0] === '/', 'blockHtmlUri = ' . var_export($uri, true));
+
+        if (!is_file($confPath)) {
+            $this->stdout(
+                "     Файл конфига ещё не создан: " . $confPath . "\n"
+                . "     Выполните: php yii webguard/sync-nginx\n",
+                Console::FG_YELLOW
+            );
+
+            $problems[] = 'Файл конфига nginx не найден: ' . $confPath
+                . '. Синхронизация ещё не выполнялась — страница блокировки не '
+                . 'будет отдаваться. Выполните: php yii webguard/sync-nginx';
+
+            return;
+        }
+
+        $content = @file_get_contents($confPath);
+        if ($content === false) {
+            $this->line(false, 'файл не читается: ' . $confPath);
+
+            $problems[] = 'Файл конфига nginx не читается: ' . $confPath
+                . '. Проверьте права (диагностика не может проверить привязку '
+                . 'страницы блокировки).';
+
+            return;
+        }
+
+        $hasLocation = strpos($content, 'location = ' . $uri . ' {') !== false;
+        $hasAlias    = strpos($content, 'alias "' . $path . '"') !== false;
+
+        $this->line($hasLocation, 'в файле есть location = ' . $uri . ' {');
+        $this->line($hasAlias, 'в файле есть alias "' . $path . '"');
+
+        if ($hasLocation && $hasAlias) {
+            return;
+        }
+
+        $problems[] = 'В файле ' . $confPath . ' нет привязки страницы блокировки '
+            . 'к файлу (location = ' . $uri . ' { alias "' . $path . '"; }). '
+            . 'Страница будет искаться относительно root сайта, и при несовпадении '
+            . 'путей nginx отдаст 404. Перезапишите конфиг: php yii webguard/sync-nginx';
     }
 
     /**

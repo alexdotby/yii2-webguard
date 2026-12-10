@@ -79,6 +79,10 @@ $location = $builder->locationConfig();
 $html     = $builder->blockHtml('<div id="captcha"></div>');
 $snippet  = $builder->manualSnippet();
 
+// Полный набор параметров генерации: из него берутся URI и путь страницы
+// блокировки, чтобы проверки не дублировали вычисления хардкодом.
+$builderOpts = $builder->options();
+
 /**
  * Проверка вхождения подстроки (PHP 7.1: str_contains недоступен).
  *
@@ -128,25 +132,45 @@ $checks = [
     'location: click-id gclid' => has($location, 'if ($arg_gclid = 1)'),
     'location: токен капчи' => has($location, 'if ($arg_webguard_captcha_token = 1)'),
     'location: self-exclusion reset ПОСЛЕ log_block' => strpos($location, 'Self-exclusion reset') > strpos($location, 'Block logging switch'),
-    'location: rewrite на страницу блокировки' => has($location, 'rewrite ^ /webguard/webguard-blocked.html break;'),
     'location: access_log с условием' => has($location, 'access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_block;'),
-
-    'html: doctype' => startsWith($html, '<!DOCTYPE html>'),
-    'html: виджет капчи подставлен' => has($html, '<div id="captcha"></div>'),
-    'html: плейсхолдер убран' => !has($html, '{{captcha_widget}}'),
-    'html: noindex' => has($html, 'noindex, nofollow'),
-
-    'snippet: maps include (http{})' => has($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;'),
-    'snippet: blocked include (server{})' => has($snippet, 'include /etc/nginx/webguard/webguard-blocked.*.conf;'),
-    'snippet: blocked НЕ советует conf.d' => !has(
-        substr($snippet, strpos($snippet, '2) BLOCKED')),
-        'положите файл в /etc/nginx/conf.d'
-    ),
-    'snippet: упоминает уровень server{}' => has($snippet, 'уровень server{}'),
-    'snippet: упоминает Дополнительные директивы Plesk' => has($snippet, 'Дополнительные директивы nginx'),
-    'snippet: права chown/chmod присутствуют' => has($snippet, 'chown root:www-data')
-        && has($snippet, 'chmod 664'),
 ];
+
+// Адрес страницы блокировки берём из самого генератора, а не хардкодом:
+// он зависит от webroot/confPath и уже менялся.
+$blockUri  = $builderOpts['blockHtmlUri'];
+$blockPath = $builderOpts['blockHtmlPath'];
+
+// Привязка URI->файл: без неё страница отдаётся через root сайта и при
+// расхождении путей nginx отвечает 404 (исходный дефект).
+$checks['location: rewrite на страницу блокировки'] =
+    has($location, 'rewrite ^ ' . $blockUri . ' break;');
+$checks['location: location = <uri> для страницы блокировки'] =
+    has($location, 'location = ' . $blockUri . ' {');
+$checks['location: alias указывает на blockHtmlPath'] =
+    has($location, 'alias "' . $blockPath . '";');
+$checks['location: header предупреждает про уровень server{}'] =
+    has($location, 'include it at server{} level');
+$checks['location: путь без задвоения webguard/webguard'] =
+    strpos($blockPath, '/webguard/webguard/') === false;
+
+$checks['html: doctype'] = startsWith($html, '<!DOCTYPE html>');
+$checks['html: виджет капчи подставлен'] = has($html, '<div id="captcha"></div>');
+$checks['html: плейсхолдер убран'] = !has($html, '{{captcha_widget}}');
+$checks['html: noindex'] = has($html, 'noindex, nofollow');
+
+$checks['snippet: maps include (http{})'] = has($snippet, 'include /etc/nginx/conf.d/webguard-maps.*.conf;');
+$checks['snippet: blocked include (server{})'] = has($snippet, 'include /etc/nginx/webguard/webguard-blocked.*.conf;');
+$checks['snippet: blocked НЕ советует conf.d'] = !has(
+    substr($snippet, strpos($snippet, '2) BLOCKED')),
+    'положите файл в /etc/nginx/conf.d'
+);
+$checks['snippet: упоминает уровень server{}'] = has($snippet, 'уровень server{}');
+$checks['snippet: предупреждает про вложенный location{}'] = has($snippet, 'Внутрь location{} его тоже нельзя');
+$checks['snippet: показывает путь страницы блокировки'] = has($snippet, $blockPath);
+$checks['snippet: показывает URI страницы блокировки'] = has($snippet, $blockUri);
+$checks['snippet: упоминает Дополнительные директивы Plesk'] = has($snippet, 'Дополнительные директивы nginx');
+$checks['snippet: права chown/chmod присутствуют'] = has($snippet, 'chown root:www-data')
+    && has($snippet, 'chmod 664');
 
 $failed = 0;
 foreach ($checks as $name => $ok) {

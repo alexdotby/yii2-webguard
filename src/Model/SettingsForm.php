@@ -100,6 +100,7 @@ class SettingsForm extends Model
     public $geoblock_sync_log_path = '';
     public $geoblock_sync_log_skip_static = 1;
     public $geoblock_sync_show_hint = 1;
+    public $webroot = '';
 
     public $geoip_var = '$geoip2_data_country_code';
 
@@ -150,7 +151,7 @@ class SettingsForm extends Model
                 'logger_static_ext',
                 'geoblock_sync_conf_path', 'geoblock_sync_maps_path',
                 'geoblock_sync_test_cmd', 'geoblock_sync_reload_cmd', 'geoblock_sync_log_path',
-                'geoip_var',
+                'geoip_var', 'webroot',
             ], 'string'],
 
             // Списки IP/CIDR — построчная проверка
@@ -322,6 +323,7 @@ class SettingsForm extends Model
             'geoblock_sync_log_skip_static' => 'Исключить статику из лога nginx',
             'geoblock_sync_show_hint' => 'Показывать подсказку',
             'geoip_var' => 'Переменная nginx с кодом страны',
+            'webroot' => 'Веб-корень сайта (document root)',
         ];
     }
 

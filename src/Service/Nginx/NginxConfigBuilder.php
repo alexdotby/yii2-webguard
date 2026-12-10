@@ -9,9 +9,17 @@
  *
  * Генерируются три артефакта:
  *   1. maps-конфиг — map/geo/log_format, подключается на уровне http{};
- *   2. location-конфиг — set/if/rewrite, вставляется в дополнительные
- *      директивы Plesk (уровень location{});
- *   3. статический HTML-файл страницы блокировки, который отдаётся rewrite'ом.
+ *   2. server-конфиг — set/if/rewrite плюс location{} страницы блокировки,
+ *      вставляется в дополнительные директивы Plesk (уровень server{});
+ *   3. статический HTML-файл страницы блокировки.
+ *
+ * ВАЖНО про страницу блокировки. URI и файл связываются ЯВНО — генерируется
+ *   location = <uri> { alias <абсолютный путь>; }
+ * поэтому файл может лежать вне document root, а nginx root сайта на отдачу
+ * страницы не влияет. Раньше связь была неявной (rewrite + root), из-за чего
+ * при неверно вычисленном пути страница отдавала 404.
+ * Следствие: конфиг содержит блок location{}, поэтому его НЕЛЬЗЯ включать
+ * внутрь другого location{} — только на уровень server{}.
  *
  * @package alexdotby\webguard\Service\Nginx
  */
@@ -105,7 +113,7 @@ class NginxConfigBuilder extends Component
     }
 
     /**
-     * Собирает конфиг для уровня location{} (безопасен для Plesk).
+     * Собирает конфиг для уровня server{} (безопасен для Plesk).
      *
      * @return string
      */
@@ -129,6 +137,9 @@ class NginxConfigBuilder extends Component
         $lines[] = '';
 
         $lines = array_merge($lines, $this->locationBlock($opts));
+        $lines[] = '';
+
+        $lines = array_merge($lines, $this->blockPageLocation($opts));
 
         return implode("\n", $lines) . "\n";
     }
@@ -163,14 +174,20 @@ class NginxConfigBuilder extends Component
      * Файлы различаются по ДОПУСТИМОМУ КОНТЕКСТУ, и это не косметика —
      * проверено на реальном nginx 1.24:
      *
-     *   webguard-maps.*.conf    map / geo / log_format  → только http{}
-     *   webguard-blocked.*.conf set / if / rewrite      → server{} или location{}
+     *   webguard-maps.*.conf    map / geo / log_format          → только http{}
+     *   webguard-blocked.*.conf set / if / rewrite + location{} → только server{}
      *
      * Подключить второй файл на уровне http{} нельзя: nginx завершается с
      * `"set" directive is not allowed here`. Поэтому maps кладётся в
      * /etc/nginx/conf.d (он целиком включается в http{}), а blocked — в
      * дополнительные директивы сайта (Plesk: «Дополнительные директивы nginx»,
      * это уровень server{}; вручную — внутрь блока server{}).
+     *
+     * ВАЖНО: внутрь другого location{} его тоже класть нельзя — в файле есть
+     * блок location{} для страницы блокировки (см. blockPageLocation), а
+     * nginx запрещает вложенные location («"location" directive is not
+     * allowed here»). Раньше файл состоял только из set/if/rewrite и был
+     * безопасен и для location{}.
      *
      * @return string
      */
@@ -194,7 +211,20 @@ class NginxConfigBuilder extends Component
             $confGlob = 'webguard-blocked.*.conf';
         }
 
-        return implode("\n", [
+        // Страница блокировки пишется отдельным файлом и отдаётся через alias,
+        // поэтому её путь и URI стоит показать — иначе непонятно, что искать.
+        $blockInfo = [];
+        if ($opts['blockPage']) {
+            $blockInfo = [
+                '#',
+                '# 3) Страница блокировки (отдаётся через alias, root сайта не важен)',
+                '#      файл: ' . $opts['blockHtmlPath'],
+                '#      URI : ' . $opts['blockHtmlUri'],
+                '#    Путь настраивается ключом webroot; задавать его не обязательно.',
+            ];
+        }
+
+        return implode("\n", array_merge([
             '# === Куда положить файлы ===',
             '#',
             '# 1) MAPS-конфиг (map / geo / log_format) — уровень http{}',
@@ -205,9 +235,10 @@ class NginxConfigBuilder extends Component
             '#    подключается внутрь http{}):',
             'include ' . $mapsDir . '/' . $mapsGlob . ';',
             '#',
-            '# 2) BLOCKED-конфиг (set / if / rewrite) — уровень server{}',
+            '# 2) BLOCKED-конфиг (set / if / rewrite + location{}) — уровень server{}',
             '#    На уровне http{} эти директивы ЗАПРЕЩЕНЫ (nginx: "set directive',
             '#    is not allowed here), поэтому файл НЕ кладётся в conf.d.',
+            '#    Внутрь location{} его тоже нельзя: в файле есть свой location{}.',
             '#',
             '#    Plesk: вставьте директиву в',
             '#      Домены → ваш домен → Дополнительные директивы nginx (server{})',
@@ -219,6 +250,7 @@ class NginxConfigBuilder extends Component
             '#          ...',
             '#          include ' . $confDir . '/' . $confFile . ';',
             '#      }',
+        ], $blockInfo, [
             '#',
             '# Пока файлов нет, glob-маска не роняет nginx: отсутствующие',
             '# совпадения игнорируются.',
@@ -230,7 +262,7 @@ class NginxConfigBuilder extends Component
             '# blocked: отдаётся nginx, писать может и веб-сервер',
             'chown root:www-data ' . $opts['confPath'],
             'chmod 664 ' . $opts['confPath'],
-        ]);
+        ]));
     }
 
     // -----------------------------------------------------------------
@@ -302,9 +334,19 @@ class NginxConfigBuilder extends Component
     /**
      * Вычисляет путь и URI статической страницы блокировки.
      *
-     * Если conf-файлы лежат внутри document root — HTML кладётся рядом с ними.
-     * Иначе (типовой случай /etc/nginx/conf.d) файл уходит в webroot под
-     * /webguard/ и отдаётся nginx'ом как статика.
+     * URI и файл связываются ЯВНО — в server-конфиг попадает
+     * `location = <URI> { alias <путь>; }`, поэтому nginx root сайта на
+     * отдачу страницы не влияет и файл может лежать вне document root.
+     *
+     * Отсюда важное следствие для вычисления пути: если веб-корень неизвестен
+     * (консольный запуск — @webroot ставит только yii\web\Application, в CLI
+     * его нет), файл кладётся РЯДОМ С CONF-ФАЙЛОМ, а не в подкаталог
+     * /webguard/. Раньше в этой ветке путь собирался как
+     * `dirname(confPath) . '/webguard'`, из-за чего при confPath
+     * /etc/nginx/webguard/webguard-blocked.auto.conf получался
+     * /etc/nginx/webguard/webguard/webguard-blocked.html — файл уезжал
+     * в лишний подкаталог, rewrite вёл на /webguard/..., и страница
+     * отдавала 404.
      *
      * @param string $confPath
      * @return array{0: string, 1: string} [абсолютный путь, URI]
@@ -320,13 +362,17 @@ class NginxConfigBuilder extends Component
         }
         $webroot = rtrim($webroot, '/\\');
 
+        // conf-файл внутри document root — HTML рядом с ним, URI = остаток пути.
         if ($webroot !== '' && $this->isInside($confDir, $webroot)) {
             $relative = '/' . ltrim(str_replace('\\', '/', substr($confDir, strlen($webroot))), '/');
 
             return [$confDir . '/webguard-blocked.html', ($relative === '/' ? '' : $relative) . '/webguard-blocked.html'];
         }
 
-        $dir = ($webroot !== '' ? $webroot : $confDir) . '/webguard';
+        // conf-файл вне document root. Известен веб-корень — кладём в
+        // <webroot>/webguard/ (удобно для отладки), иначе — рядом с conf-файлом.
+        // Работают оба варианта: nginx отдаёт файл через alias, а не через root.
+        $dir = $webroot !== '' ? $webroot . '/webguard' : $confDir;
 
         return [$dir . '/webguard-blocked.html', '/webguard/webguard-blocked.html'];
     }
@@ -373,7 +419,10 @@ class NginxConfigBuilder extends Component
         $lines[] = '# Block log: ' . ($opts['logBlocks'] ? 'enabled' : 'disabled');
         $lines[] = $kind === 'maps'
             ? '# NOTE: This file must be included at http{} level'
-            : '# NOTE: This file is safe for location context (Plesk additional directives).';
+            : ($opts['blockPage']
+                // blockPage включает генерацию location{} — см. blockPageLocation().
+                ? '# NOTE: This file contains a location{} block — include it at server{} level, NOT inside another location{}.'
+                : '# NOTE: This file is safe for server{} and location{} context (no location block inside).');
         $lines[] = '';
 
         return $lines;
@@ -780,5 +829,48 @@ class NginxConfigBuilder extends Component
         }
 
         return $lines;
+    }
+
+    /**
+     * Генерирует location{} страницы блокировки с ЯВНЫМ alias.
+     *
+     * Зачем это нужно. Раньше связь «URI → файл» была неявной: rewrite менял
+     * URI, а nginx искал файл относительно root сайта. Любое расхождение между
+     * вычисленным путём и URI (например, лишний подкаталог webguard/ при
+     * консольном запуске, когда @webroot неизвестен) давало 404 на странице
+     * блокировки, причём синхронизация рапортовала об успехе.
+     *
+     * Теперь файл привязан к URI директивой alias, поэтому:
+     *   - root сайта на отдачу страницы не влияет;
+     *   - файл можно держать вне document root (рекомендуется /etc/nginx/):
+     *     он больше не отдаётся по HTTP как обычная статика;
+     *   - настройку webroot вообще можно не задавать.
+     *
+     * ВАЖНО: это блок location{}, поэтому весь server-конфиг обязан
+     * подключаться на уровне server{}. Вложить его в другой location{}
+     * нельзя — nginx ответит «location directive is not allowed here».
+     *
+     * @param array<string, mixed> $opts
+     * @return string[]
+     */
+    protected function blockPageLocation(array $opts)
+    {
+        if (!$opts['blockPage']) {
+            return []; // жёсткая блокировка отдаёт return <status>, файла нет
+        }
+
+        $uri  = (string) $opts['blockHtmlUri'];
+        $path = (string) $opts['blockHtmlPath'];
+
+        if ($uri === '' || $path === '') {
+            return [];
+        }
+
+        return [
+            '# === Block page: URI -> файл (root сайта не используется) ===',
+            'location = ' . $uri . ' {',
+            '    alias "' . str_replace('"', '', $path) . '";',
+            '}',
+        ];
     }
 }

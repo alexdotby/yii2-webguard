@@ -96,16 +96,59 @@ namespace {
         }
     }
 
+    /**
+     * Минимальный DI-контейнер: в настоящем Yii это yii\di\Container,
+     * доступный как Yii::$container. Нужен тестам, которые зовут код через
+     * Yii::$container->get() (например, диагностика в webguard/doctor).
+     */
+    class StubContainer
+    {
+        private $definitions = [];
+
+        public function set($class, $definition)
+        {
+            $this->definitions[$class] = $definition;
+        }
+
+        public function setSingleton($class, $definition)
+        {
+            $this->definitions[$class] = $definition;
+        }
+
+        public function has($class, $checkInstance = false)
+        {
+            return isset($this->definitions[$class]);
+        }
+
+        public function get($class, $params = [], $config = [])
+        {
+            if (isset($this->definitions[$class])) {
+                $definition = $this->definitions[$class];
+
+                return is_callable($definition) ? call_user_func($definition) : $definition;
+            }
+
+            return new $class();
+        }
+    }
+
     class Yii
     {
         public static $app = null;
         public static $aliases = ['@webroot' => 'C:/DSH/test/web'];
+        public static $container = null;
 
         public static function getAlias($alias, $throwException = true)
         {
             return isset(self::$aliases[$alias]) ? self::$aliases[$alias] : false;
         }
+
+        public static function setAlias($alias, $path)
+        {
+            self::$aliases[$alias] = $path;
+        }
     }
 
-    Yii::$app = new StubApp();
+    Yii::$app       = new StubApp();
+    Yii::$container = new StubContainer();
 }
