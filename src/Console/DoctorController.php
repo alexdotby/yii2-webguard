@@ -54,8 +54,13 @@ class DoctorController extends Controller
             }
         }
 
-        // --- 2. Алиас ---------------------------------------------------------
-        $this->stdout("\n2. Алиас пути\n", Console::FG_YELLOW);
+        // Версия yii2 и, на старых версиях, состояние куки _bypass. Свойство
+        // yii\web\Cookie::$sameSite появилось в 2.0.21, поэтому на 2.0.13–2.0.20
+        // BypassCookie работает по «ручной» ветке — именно там кука терялась,
+        // если её значение не было подписано так, как ждёт Request::loadCookies().
+        $this->printYiiVersion();
+
+        // --- 2. Алиас ---------------------------------------------------------        $this->stdout("\n2. Алиас пути\n", Console::FG_YELLOW);
 
         $alias = '@' . str_replace('\\', '/', 'alexdotby\webguard');
         $path = Yii::getAlias($alias, false);
@@ -436,6 +441,50 @@ class DoctorController extends Controller
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
             Console::FG_GREY
         );
+    }
+
+    /**
+     * Показывает версию yii2 и состояние ручной ветки куки _bypass.
+     *
+     * Проверка нужна потому, что BypassCookie::set() выбирает реализацию по
+     * наличию yii\web\Cookie::$sameSite: появилось только в yii2 2.0.21.
+     * На 2.0.13–2.0.20 заголовок Set-Cookie формируется вручную, и значение
+     * там обязано быть подписано — иначе Request::loadCookies() молча
+     * отбрасывает куку, и посетитель после CAPTCHA_OK снова получает
+     * блокировку, а события WHITELIST_COOKIE в журнале нет.
+     *
+     * @return void
+     */
+    protected function printYiiVersion()
+    {
+        $version = method_exists('Yii', 'getVersion') ? Yii::getVersion() : '';
+
+        $this->stdout(
+            '     yii2: ' . ($version !== '' ? $version : '(версия неизвестна)') . "\n",
+            Console::FG_GREY
+        );
+
+        $sameSite = property_exists('yii\web\Cookie', 'sameSite');
+
+        $this->stdout(
+            '     ветка куки _bypass: '
+            . ($sameSite
+                ? "подпись делает Yii (Cookie-объект)\n"
+                : "РУЧНОЙ заголовок Set-Cookie (yii < 2.0.21)\n"),
+            $sameSite ? Console::FG_GREY : Console::FG_YELLOW
+        );
+
+        if (!$sameSite) {
+            $this->stdout(
+                "     На этой версии yii проверьте куку в DevTools → Application →\n"
+                . "     Cookies. Значение _bypass должно быть ДЛИННОЙ строкой\n"
+                . "     (hex + %3A), а не просто '1': голое '1' означает, что Yii\n"
+                . "     отбросит куку при чтении, и после CAPTCHA_OK снова будет\n"
+                . "     блокировка. Подробности — TROUBLESHOOTING, статья\n"
+                . "     «Кука _bypass сбрасывается».\n",
+                Console::FG_YELLOW
+            );
+        }
     }
 
     /**

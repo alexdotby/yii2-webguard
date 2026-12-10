@@ -304,7 +304,8 @@ $value = Yii::$app->getSecurity()->hashData(serialize([$cookie->name, $value]), 
 Диагностика: `vendor/yiisoft/yii2` версии **ниже 2.0.21** — попадает в
 сломанную ветку. Проверить можно и без журнала: DevTools → Application →
 Cookies → `_bypass`. Голое `1` = ветка ручная (сломано); длинная строка из
-hex и `%3A` = подпись есть.
+hex и `%3A` = подпись есть. `php yii webguard/doctor` показывает версию yii2
+и действующую ветку куки.
 
 **Исправлено:** ручная ветка теперь подписывает значение теми же функциями,
 что и Yii (`Security::hashData()`), и `urlencode()`-ит его — сериализованные
