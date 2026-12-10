@@ -142,12 +142,20 @@ $blockPath = $builderOpts['blockHtmlPath'];
 
 // Привязка URI->файл: без неё страница отдаётся через root сайта и при
 // расхождении путей nginx отвечает 404 (исходный дефект).
+// Используется root, а НЕ alias: в location, где URI был переписан rewrite'ом,
+// nginx запрещает alias (alert в логе + 404).
+$blockRoot = $builderOpts['blockHtmlRoot'];
+
 $checks['location: rewrite на страницу блокировки'] =
     has($location, 'rewrite ^ ' . $blockUri . ' break;');
 $checks['location: location = <uri> для страницы блокировки'] =
     has($location, 'location = ' . $blockUri . ' {');
-$checks['location: alias указывает на blockHtmlPath'] =
-    has($location, 'alias "' . $blockPath . '";');
+$checks['location: root указывает на blockHtmlRoot'] =
+    has($location, 'root "' . $blockRoot . '";');
+$checks['location: alias НЕ используется (запрещён после rewrite)'] =
+    !has($location, 'alias "');
+$checks['location: инвариант blockHtmlPath = root + uri'] =
+    $blockPath === $blockRoot . $blockUri;
 $checks['location: header предупреждает про уровень server{}'] =
     has($location, 'include it at server{} level');
 $checks['location: путь без задвоения webguard/webguard'] =

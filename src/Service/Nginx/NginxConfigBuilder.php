@@ -14,10 +14,15 @@
  *   3. статический HTML-файл страницы блокировки.
  *
  * ВАЖНО про страницу блокировки. URI и файл связываются ЯВНО — генерируется
- *   location = <uri> { alias <абсолютный путь>; }
+ *   location = <uri> { root <каталог>; }
  * поэтому файл может лежать вне document root, а nginx root сайта на отдачу
- * страницы не влияет. Раньше связь была неявной (rewrite + root), из-за чего
- * при неверно вычисленном пути страница отдавала 404.
+ * страницы не влияет. Раньше связь была неявной (rewrite + root сайта), из-за
+ * чего при неверно вычисленном пути страница отдавала 404.
+ *
+ * Используется root, а НЕ alias: alias в location, где URI был переписан
+ * (rewrite), nginx запрещает и пишет в лог `"alias" cannot be used in location
+ * ... where URI was rewritten` (см. resolveBlockHtmlPath).
+ *
  * Следствие: конфиг содержит блок location{}, поэтому его НЕЛЬЗЯ включать
  * внутрь другого location{} — только на уровень server{}.
  *
@@ -31,7 +36,6 @@ use alexdotby\webguard\Support\BlockHtml;
 use alexdotby\webguard\Support\Csv;
 use alexdotby\webguard\Support\Tracking;
 use alexdotby\webguard\Support\UrlMatcher;
-use Yii;
 use yii\base\Component;
 
 class NginxConfigBuilder extends Component
@@ -211,15 +215,16 @@ class NginxConfigBuilder extends Component
             $confGlob = 'webguard-blocked.*.conf';
         }
 
-        // Страница блокировки пишется отдельным файлом и отдаётся через alias,
-        // поэтому её путь и URI стоит показать — иначе непонятно, что искать.
+        // Страница блокировки пишется отдельным файлом, а location задаёт для
+        // неё собственный root, поэтому путь и URI стоит показать.
         $blockInfo = [];
         if ($opts['blockPage']) {
             $blockInfo = [
                 '#',
-                '# 3) Страница блокировки (отдаётся через alias, root сайта не важен)',
-                '#      файл: ' . $opts['blockHtmlPath'],
-                '#      URI : ' . $opts['blockHtmlUri'],
+                '# 3) Страница блокировки (location с собственным root)',
+                '#      файл : ' . $opts['blockHtmlPath'],
+                '#      URI  : ' . $opts['blockHtmlUri'],
+                '#      root : ' . $opts['blockHtmlRoot'],
                 '#    Путь настраивается ключом webroot; задавать его не обязательно.',
             ];
         }
@@ -316,6 +321,7 @@ class NginxConfigBuilder extends Component
             'mapsPath' => $mapsPath,
             'blockHtmlPath' => $htmlPath[0],
             'blockHtmlUri' => $htmlPath[1],
+            'blockHtmlRoot' => $htmlPath[2],
             'testCmd' => $this->settings->string('geoblock_sync_test_cmd', 'nginx -t'),
             'reloadCmd' => $this->settings->string('geoblock_sync_reload_cmd', 'nginx -s reload'),
             'wlIpEnabled' => $this->settings->bool('wl_ip_enabled'),
@@ -332,68 +338,53 @@ class NginxConfigBuilder extends Component
     }
 
     /**
-     * Вычисляет путь и URI статической страницы блокировки.
+     * Вычисляет путь, URI и корень статической страницы блокировки.
      *
-     * URI и файл связываются ЯВНО — в server-конфиг попадает
-     * `location = <URI> { alias <путь>; }`, поэтому nginx root сайта на
-     * отдачу страницы не влияет и файл может лежать вне document root.
+     * Возвращает ТРИ согласованных значения, потому что nginx связывает URI
+     * с файлом как `root + URI`. Инвариант, который обязан соблюдаться:
      *
-     * Отсюда важное следствие для вычисления пути: если веб-корень неизвестен
-     * (консольный запуск — @webroot ставит только yii\web\Application, в CLI
-     * его нет), файл кладётся РЯДОМ С CONF-ФАЙЛОМ, а не в подкаталог
-     * /webguard/. Раньше в этой ветке путь собирался как
-     * `dirname(confPath) . '/webguard'`, из-за чего при confPath
-     * /etc/nginx/webguard/webguard-blocked.auto.conf получался
-     * /etc/nginx/webguard/webguard/webguard-blocked.html — файл уезжал
-     * в лишний подкаталог, rewrite вёл на /webguard/..., и страница
-     * отдавала 404.
+     *     $path === $root . $uri
+     *
+     * Именно он отвязывает отдачу страницы от root сайта: location получает
+     * собственный root, и каталог conf-файла может лежать где угодно.
+     *
+     * ПОЧЕМУ root, А НЕ alias. Очевидное решение — `location = <uri> { alias
+     * <файл>; }` — в этом случае НЕ РАБОТАЕТ: rewrite выставляет uri_changed,
+     * а nginx запрещает alias в таком location. Проверка в исходниках
+     * (ngx_http_map_uri_to_path, ngx_http_core_module.c):
+     *
+     *   if (alias && (!r->valid_location || r->uri_changed)) {
+     *       ngx_log_error(NGX_LOG_ALERT, ..., "\"alias\" cannot be used in
+     *                     location \"%V\" where URI was rewritten");
+     *       return NULL;
+     *   }
+     *
+     * У root такой проверки нет, поэтому используется root. URI при этом
+     * делается ПЛОСКИМ (/webguard-blocked.html), чтобы путь не зависел от
+     * подкаталогов и root вычислялся однозначно.
      *
      * @param string $confPath
-     * @return array{0: string, 1: string} [абсолютный путь, URI]
+     * @return array{0: string, 1: string, 2: string} [путь, URI, корень]
      */
     protected function resolveBlockHtmlPath($confPath)
     {
-        $confDir = dirname($confPath);
+        $confDir = rtrim(dirname($confPath), '/\\');
 
-        $webroot = $this->settings->string('webroot', '');
-        if ($webroot === '') {
-            $alias   = Yii::getAlias('@webroot', false);
-            $webroot = is_string($alias) ? $alias : '';
-        }
-        $webroot = rtrim($webroot, '/\\');
+        // Явная настройка webroot — единственный источник «места для HTML».
+        // Алиас @webroot здесь СОЗНАТЕЛЬНО не используется: его ставит только
+        // yii\web\Application, поэтому в CLI он пуст, и результат зависел бы от
+        // того, кто запустил синхронизацию. Это и порождало рассинхрон:
+        // админка писала файл в одно место, cron — в другое.
+        $webroot = rtrim($this->settings->string('webroot', ''), '/\\');
 
-        // conf-файл внутри document root — HTML рядом с ним, URI = остаток пути.
-        if ($webroot !== '' && $this->isInside($confDir, $webroot)) {
-            $relative = '/' . ltrim(str_replace('\\', '/', substr($confDir, strlen($webroot))), '/');
+        $uri  = '/webguard-blocked.html';
+        $root = $webroot !== '' ? $webroot . '/webguard' : $confDir;
 
-            return [$confDir . '/webguard-blocked.html', ($relative === '/' ? '' : $relative) . '/webguard-blocked.html'];
-        }
-
-        // conf-файл вне document root. Известен веб-корень — кладём в
-        // <webroot>/webguard/ (удобно для отладки), иначе — рядом с conf-файлом.
-        // Работают оба варианта: nginx отдаёт файл через alias, а не через root.
-        $dir = $webroot !== '' ? $webroot . '/webguard' : $confDir;
-
-        return [$dir . '/webguard-blocked.html', '/webguard/webguard-blocked.html'];
-    }
-
-    /**
-     * Проверяет, что путь $path находится внутри $parent (без учёта регистра на Windows).
-     *
-     * @param string $path
-     * @param string $parent
-     * @return bool
-     */
-    protected function isInside($path, $parent)
-    {
-        $path   = str_replace('\\', '/', $path);
-        $parent = str_replace('\\', '/', $parent);
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            return stripos($path, $parent) === 0;
+        if ($root === '') {
+            $root = '/';
         }
 
-        return strpos($path, $parent) === 0;
+        return [$root . $uri, $uri, $root];
     }
 
     /**
@@ -832,19 +823,23 @@ class NginxConfigBuilder extends Component
     }
 
     /**
-     * Генерирует location{} страницы блокировки с ЯВНЫМ alias.
+     * Генерирует location{} страницы блокировки с СОБСТВЕННЫМ root.
      *
      * Зачем это нужно. Раньше связь «URI → файл» была неявной: rewrite менял
-     * URI, а nginx искал файл относительно root сайта. Любое расхождение между
+     * URI, а nginx искал файл относительно root САЙТА. Любое расхождение между
      * вычисленным путём и URI (например, лишний подкаталог webguard/ при
      * консольном запуске, когда @webroot неизвестен) давало 404 на странице
      * блокировки, причём синхронизация рапортовала об успехе.
      *
-     * Теперь файл привязан к URI директивой alias, поэтому:
+     * Теперь location задаёт собственный root, поэтому:
      *   - root сайта на отдачу страницы не влияет;
      *   - файл можно держать вне document root (рекомендуется /etc/nginx/):
      *     он больше не отдаётся по HTTP как обычная статика;
-     *   - настройку webroot вообще можно не задавать.
+     *   - настройку webroot можно не задавать.
+     *
+     * ПОЧЕМУ root, А НЕ alias: alias в location, где URI был переписан
+     * (rewrite), nginx запрещает — см. resolveBlockHtmlPath(). Проверяется
+     * инвариант path === root . uri.
      *
      * ВАЖНО: это блок location{}, поэтому весь server-конфиг обязан
      * подключаться на уровне server{}. Вложить его в другой location{}
@@ -860,16 +855,16 @@ class NginxConfigBuilder extends Component
         }
 
         $uri  = (string) $opts['blockHtmlUri'];
-        $path = (string) $opts['blockHtmlPath'];
+        $root = (string) $opts['blockHtmlRoot'];
 
-        if ($uri === '' || $path === '') {
+        if ($uri === '' || $root === '') {
             return [];
         }
 
         return [
             '# === Block page: URI -> файл (root сайта не используется) ===',
             'location = ' . $uri . ' {',
-            '    alias "' . str_replace('"', '', $path) . '";',
+            '    root "' . str_replace('"', '', $root) . '";',
             '}',
         ];
     }

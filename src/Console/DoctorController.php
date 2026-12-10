@@ -412,10 +412,10 @@ class DoctorController extends Controller
             'maps'     => $opts['mapsPath'],
             'location' => $opts['confPath'],
             'log'      => $settings->string('geoblock_sync_log_path', ''),
-        ], $problems);
+        ], $problems, $settings->string('webroot', ''));
 
         // Согласованность URI страницы блокировки с её файлом и наличие
-        // привязки alias в конфиге. Без этого рассинхрон даёт 404 на странице
+        // привязки root в конфиге. Без этого рассинхрон даёт 404 на странице
         // блокировки, причём синхронизация отчитывается об успехе.
         $this->printBlockPageBinding($opts, $problems);
 
@@ -434,24 +434,32 @@ class DoctorController extends Controller
      * потому, что путь по умолчанию — /etc/nginx/..., но его часто меняют
      * на каталог рядом с приложением (например, frontend/config/).
      *
+     * Веб-корень берётся из ДВУХ источников: настроек (ключ webroot) и алиаса
+     * @webroot. Именно так, а не только по алиасу: в консоли @webroot не
+     * определён, поэтому CLI-запуск иначе не проверял бы ничего.
+     *
      * @param array<string, string> $paths
      * @param string[]              $problems
+     * @param string                $configuredWebroot Значение ключа webroot
      * @return void
      */
-    protected function printWebrootExposure(array $paths, array &$problems)
+    protected function printWebrootExposure(array $paths, array &$problems, $configuredWebroot = '')
     {
-        $webroot = '';
-        try {
-            $alias = Yii::getAlias('@webroot', false);
-            if (is_string($alias)) {
-                $webroot = $alias;
+        $webroot = (string) $configuredWebroot;
+
+        if ($webroot === '') {
+            try {
+                $alias = Yii::getAlias('@webroot', false);
+                if (is_string($alias)) {
+                    $webroot = $alias;
+                }
+            } catch (\Exception $e) {
+                $webroot = '';
             }
-        } catch (\Exception $e) {
-            $webroot = '';
         }
 
         if ($webroot === '') {
-            return; // веб-корень неизвестен (консоль без алиаса) — судить нечем
+            return; // веб-корень неизвестен — судить нечем
         }
 
         $webroot = rtrim(str_replace('\\', '/', $webroot), '/');
@@ -475,7 +483,7 @@ class DoctorController extends Controller
     }
 
     /**
-     * Проверяет привязку страницы блокировки: URI и alias в файле на диске.
+     * Проверяет привязку страницы блокировки: URI, root и файл на диске.
      *
      * Отвечает на вопрос «почему rewrite на страницу блокировки отдаёт 404».
      * Проверяется РЕАЛЬНЫЙ файл `geoblock_sync_conf_path`, а не то, что
@@ -483,9 +491,13 @@ class DoctorController extends Controller
      * она всегда подтверждала бы сама себя и не заметила бы устаревший
      * конфиг, записанный прежней версией пакета.
      *
-     * Без директивы `location = <uri> { alias <файл>; }` nginx ищет страницу
-     * относительно root сайта, и при расхождении путей отдаёт 404 — при этом
+     * Без `location = <uri> { root <каталог>; }` nginx ищет страницу
+     * относительно root САЙТА, и при расхождении путей отдаёт 404 — при этом
      * синхронизация отчитывается об успехе.
+     *
+     * Отдельно проверяется, что в файле НЕТ `alias`: в location, где URI был
+     * переписан rewrite'ом, nginx запрещает alias и пишет в лог
+     * `"alias" cannot be used in location ... where URI was rewritten`.
      *
      * Права на каталог здесь НЕ проверяются: это уже делает раздел 7
      * (там же выводится blockHtmlPath).
@@ -513,9 +525,21 @@ class DoctorController extends Controller
         $confPath = (string) $opts['confPath'];
         $path     = (string) $opts['blockHtmlPath'];
         $uri      = (string) $opts['blockHtmlUri'];
+        $root     = (string) $opts['blockHtmlRoot'];
 
-        $this->line($path !== '', 'blockHtmlPath = ' . var_export($path, true));
         $this->line($uri !== '' && $uri[0] === '/', 'blockHtmlUri = ' . var_export($uri, true));
+        $this->line($root !== '', 'blockHtmlRoot = ' . var_export($root, true));
+        $this->line($path !== '', 'blockHtmlPath = ' . var_export($path, true));
+
+        // Инвариант nginx: файл, который мы пишем, и есть root + URI.
+        $consistent = $path === $root . $uri;
+        $this->line($consistent, 'согласованность: blockHtmlPath = blockHtmlRoot + blockHtmlUri');
+
+        if (!$consistent) {
+            $problems[] = 'Рассинхрон страницы блокировки: blockHtmlPath (' . $path
+                . ') не равен blockHtmlRoot . blockHtmlUri (' . $root . ' + ' . $uri
+                . '). nginx будет искать файл не там, куда он записан.';
+        }
 
         if (!is_file($confPath)) {
             $this->stdout(
@@ -543,17 +567,29 @@ class DoctorController extends Controller
         }
 
         $hasLocation = strpos($content, 'location = ' . $uri . ' {') !== false;
-        $hasAlias    = strpos($content, 'alias "' . $path . '"') !== false;
+        $hasRoot     = strpos($content, 'root "' . $root . '";') !== false;
+        $hasAlias    = strpos($content, 'alias "') !== false;
 
         $this->line($hasLocation, 'в файле есть location = ' . $uri . ' {');
-        $this->line($hasAlias, 'в файле есть alias "' . $path . '"');
+        $this->line($hasRoot, 'в файле есть root "' . $root . '";');
+        $this->line(!$hasAlias, 'alias отсутствует (после rewrite он запрещён nginx)');
 
-        if ($hasLocation && $hasAlias) {
+        if ($hasAlias) {
+            $problems[] = 'В файле ' . $confPath . ' используется alias в location, '
+                . 'где URI был переписан rewrite\'ом. nginx запрещает это и пишет '
+                . 'в лог `"alias" cannot be used in location ... where URI was '
+                . 'rewritten`, а страница отдаёт 404. Перезапишите конфиг: '
+                . 'php yii webguard/sync-nginx';
+
+            return;
+        }
+
+        if ($hasLocation && $hasRoot) {
             return;
         }
 
         $problems[] = 'В файле ' . $confPath . ' нет привязки страницы блокировки '
-            . 'к файлу (location = ' . $uri . ' { alias "' . $path . '"; }). '
+            . 'к файлу (location = ' . $uri . ' { root "' . $root . '"; }). '
             . 'Страница будет искаться относительно root сайта, и при несовпадении '
             . 'путей nginx отдаст 404. Перезапишите конфиг: php yii webguard/sync-nginx';
     }

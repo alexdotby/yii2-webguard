@@ -85,17 +85,23 @@ namespace {
         return $problems;
     }
 
-    /** Полный набор opts, как его отдаёт генератор. */
+    /**
+     * Полный набор opts, как его отдаёт генератор.
+     *
+     * Значения по умолчанию идут ПЕРВЫМИ, переопределения — последними, иначе
+     * переданный blockPage = false затирался бы дефолтом.
+     */
     function opts(array $override = [])
     {
         global $defaults;
 
-        // Значения по умолчанию идут ПЕРВЫМИ, переопределения — последними,
-        // иначе переданный blockPage = false затирался бы дефолтом.
+        $tmpDir = $GLOBALS['tmpDir'];
+
         return array_merge([
             'blockPage'     => true,
-            'blockHtmlUri'  => '/webguard/webguard-blocked.html',
-            'blockHtmlPath' => $GLOBALS['tmpDir'] . '/webguard-blocked.html',
+            'blockHtmlUri'  => '/webguard-blocked.html',
+            'blockHtmlRoot' => $tmpDir,
+            'blockHtmlPath' => $tmpDir . '/webguard-blocked.html',
         ], $defaults, $override);
     }
 
@@ -104,39 +110,49 @@ namespace {
 
     $confPath = $tmpDir . '/webguard-blocked.auto.conf';
     $htmlPath = $tmpDir . '/webguard-blocked.html';
+    $uri      = '/webguard-blocked.html';
+
+    // Устаревший конфиг из ЛЮБОЙ прежней версии пакета: с rewrite, но без
+    // location, либо с запрещённым alias.
+    $legacyNoLocation = "if (\$webguard_block) {\n    rewrite ^ " . $uri . " break;\n}\n";
+    $legacyAlias      = "location = " . $uri . " {\n    alias \"" . $htmlPath . "\";\n}\n";
+
+    // Конфиг текущего формата: location с собственным root.
+    $currentConfig = "location = " . $uri . " {\n    root \"" . $tmpDir . "\";\n}\n";
 
     $fails = 0;
 
     // 1. Файла конфига нет — синхронизация не выполнялась.
     @unlink($confPath);
-    $o = opts(['confPath' => $confPath]);
-    $p = runCase('файла конфига нет', $o, true);
+    $p = runCase('файла конфига нет', opts(['confPath' => $confPath]), true);
     if (count($p) !== 1) { $fails++; echo "FAIL: ожидалась 1 проблема\n\n"; }
 
-    // 2. Устаревший конфиг: только rewrite, без location/alias.
-    //    Именно этот случай давал 404, и его обязан поймать doctor.
-    file_put_contents($confPath, "if (\$webguard_block) {\n    rewrite ^ /webguard/webguard-blocked.html break;\n}\n");
-    $p = runCase('устаревший конфиг без alias', opts(['confPath' => $confPath]), true);
+    // 2. Устаревший конфиг без location — именно он давал 404.
+    file_put_contents($confPath, $legacyNoLocation);
+    $p = runCase('устаревший конфиг без location', opts(['confPath' => $confPath]), true);
     if (count($p) !== 1) { $fails++; echo "FAIL: старый конфиг должен давать проблему\n\n"; }
 
-    // 3. Правильный конфиг: location + alias на этот файл.
-    file_put_contents(
-        $confPath,
-        "location = /webguard/webguard-blocked.html {\n    alias \"" . $htmlPath . "\";\n}\n"
-    );
-    $p = runCase('корректный конфиг', opts(['confPath' => $confPath]), true);
+    // 3. Промежуточная версия с alias — nginx запрещает его после rewrite
+    //    (alert в логе + 404). Это тот самый случай из эксплуатации.
+    file_put_contents($confPath, $legacyAlias);
+    $p = runCase('конфиг с запрещённым alias', opts(['confPath' => $confPath]), true);
+    if (count($p) !== 1) { $fails++; echo "FAIL: alias должен распознаваться как проблема\n\n"; }
+
+    // 4. Конфиг текущего формата — проблем нет.
+    file_put_contents($confPath, $currentConfig);
+    $p = runCase('корректный конфиг (root)', opts(['confPath' => $confPath]), true);
     if ($p !== []) { $fails++; echo "FAIL: корректный конфиг не должен давать проблем\n\n"; }
 
-    // 4. Конфиг есть, но alias указывает на ДРУГОЙ файл (сменили webroot) —
+    // 5. Конфиг есть, но root указывает на ДРУГОЙ каталог (сменили webroot) —
     //    страница отдаст 404, хотя location на месте.
     file_put_contents(
         $confPath,
-        "location = /webguard/webguard-blocked.html {\n    alias \"/другой/путь/webguard-blocked.html\";\n}\n"
+        "location = " . $uri . " {\n    root \"/другой/путь\";\n}\n"
     );
-    $p = runCase('alias на другой файл', opts(['confPath' => $confPath]), true);
-    if (count($p) !== 1) { $fails++; echo "FAIL: alias на чужой файл должен давать проблему\n\n"; }
+    $p = runCase('root на другой каталог', opts(['confPath' => $confPath]), true);
+    if (count($p) !== 1) { $fails++; echo "FAIL: чужой root должен давать проблему\n\n"; }
 
-    // 5. Страница блокировки выключена — файла нет, проблем нет.
+    // 6. Страница блокировки выключена — файла нет, проблем нет.
     $p = runCase('страница выключена', opts(['confPath' => $confPath, 'blockPage' => false]));
     if ($p !== []) { $fails++; echo "FAIL: при выключенной странице проблем быть не должно\n\n"; }
 

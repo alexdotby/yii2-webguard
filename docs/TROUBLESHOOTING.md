@@ -243,29 +243,60 @@ nginx -t && nginx -s reload
 `root` вашего `server{}`. Если вычисленный путь и URI расходятся, файл не
 находится.
 
-Исторический дефект (до `712634b`): при запуске `yii webguard/sync-nginx`
-**из консоли** алиас `@webroot` не определён — его ставит только
-`yii\web\Application`. Поэтому путь собирался от каталога conf-файла как
-`<confDir>/webguard/`, и при `geoblock_sync_conf_path =
-/etc/nginx/webguard/webguard-blocked.auto.conf` получалось
+Дефект имел две последовательные причины — обе устранены.
+
+**1. Неверный путь при запуске из CLI (до `712634b`).** Алиас `@webroot`
+ставит только `yii\web\Application`, поэтому в консоли он пуст. Путь
+собирался от каталога conf-файла как `<confDir>/webguard/`, и при
+`geoblock_sync_conf_path = /etc/nginx/webguard/webguard-blocked.auto.conf`
+получалось
 
 ```
 /etc/nginx/webguard/webguard/webguard-blocked.html   ← лишний подкаталог
 ```
 
-а `rewrite` вёл на `/webguard/webguard-blocked.html`. Из админки (web-запрос,
-`@webroot` известен) файл ложился правильно — отсюда «в браузере работает,
-а после cron перестало».
+Из админки (web-запрос, `@webroot` известен) файл ложился правильно —
+отсюда «в браузере работает, а после cron перестало».
 
-**Решение (начиная с версии с `location = <uri> { alias ...; }`).**
+**2. `alias` вместо `root` (версия с `c0dab05`).** Промежуточное решение
+привязывало файл директивой `alias`. Оно нерабочее: в location, где URI был
+переписан `rewrite`'ом, nginx **запрещает** `alias`:
+
+```
+[alert] "alias" cannot be used in location "/webguard-blocked.html"
+        where URI was rewritten
+```
+
+Проверка в `ngx_http_map_uri_to_path()` (`ngx_http_core_module.c`):
+
+```c
+if (alias && (!r->valid_location || r->uri_changed)) { /* alert, return NULL */ }
+```
+
+У `root` такого ограничения нет — поэтому генерируется `root`.
+
+**Решение (начиная с версии с `location = <uri> { root ...; }`).**
 Генератор теперь привязывает URI к файлу явно, поэтому `root` сайта на
 отдачу страницы не влияет, а запуск из cron безопасен:
 
 ```nginx
-location = /webguard/webguard-blocked.html {
-    alias "/etc/nginx/webguard/webguard-blocked.html";
+location = /webguard-blocked.html {
+    root "/etc/nginx/webguard";
 }
 ```
+
+⚠️ **Именно `root`, а не `alias`.** В location, где URI был переписан
+(`rewrite`), nginx запрещает `alias` и пишет в лог `[alert] "alias" cannot be
+used in location "/webguard-blocked.html" where URI was rewritten` — страница
+при этом отдаёт 404. Проверка в `ngx_http_map_uri_to_path()`
+(`ngx_http_core_module.c`):
+
+```c
+if (alias && (!r->valid_location || r->uri_changed)) { /* alert */ }
+```
+
+У `root` такого ограничения нет. Обязательный инвариант:
+`blockHtmlPath` = `blockHtmlRoot` + `blockHtmlUri`.
 
 Проверка:
 
@@ -273,13 +304,17 @@ location = /webguard/webguard-blocked.html {
 php yii webguard/doctor          # раздел 7a: «Страница блокировки (URI -> файл)»
 ```
 
-Раздел `7a` должен показать `[ok]` напротив строки с `alias`. Если там `[!!]`,
-значит конфиг на сервере старый — перезапишите его:
+Раздел `7a` должен показать `[ok]` напротив строк с `location`, `root` и
+согласованностью пути. Если там `[!!]`, значит конфиг на сервере старый —
+перезапишите его:
 
 ```bash
 php yii webguard/sync-nginx --files-only
 php yii webguard/sync-nginx
 ```
+
+Если ранее в конфиге был `alias` (промежуточная версия), он будет распознан
+как проблема: перезапись конфига заменяет его на `root`.
 
 Если страница блокировки всё ещё 404, проверьте, что `blocked`-файл
 подключён **на уровне `server{}`**, а не внутри `location{}`: в новом конфиге

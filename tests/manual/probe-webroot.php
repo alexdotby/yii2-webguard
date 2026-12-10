@@ -65,10 +65,16 @@ namespace {
         }
     }
 
-    function runCase($title, array $paths, $webroot = null)
+    /**
+     * @param string      $webroot         Значение алиаса @webroot ('' — снять)
+     * @param string|null $configuredWebroot Значение ключа webroot (3-й аргумент)
+     */
+    function runCase($title, array $paths, $webroot = null, $configuredWebroot = '')
     {
-        if ($webroot !== null) {
+        if ($webroot !== null && $webroot !== '') {
             \Yii::$aliases['@webroot'] = $webroot;
+        } elseif ($webroot === '') {
+            unset(\Yii::$aliases['@webroot']);
         }
 
         $c = new ProbeController('doctor', \Yii::$app);
@@ -76,7 +82,7 @@ namespace {
 
         $m = new ReflectionMethod($c, 'printWebrootExposure');
         $m->setAccessible(true);
-        $m->invokeArgs($c, [$paths, &$problems]);
+        $m->invokeArgs($c, [$paths, &$problems, $configuredWebroot]);
 
         echo "--- $title ---\n";
         foreach ($c->captured as $l) {
@@ -127,8 +133,22 @@ namespace {
     // 5. Веб-корень неизвестен — проверка обязана молчать, а не падать.
     $p = runCase('веб-корень неизвестен', [
         'maps' => 'C:/DSH/test/web/conf/maps.conf',
-    ], false);
+    ], '');
     if ($p !== []) { $fails++; echo "FAIL: предупреждение при неизвестном веб-корне\n\n"; }
+
+    // 6. CLI: алиаса @webroot нет, но ключ webroot задан в настройках —
+    //    проверка обязана сработать по нему. Иначе CLI-запуск не проверял бы
+    //    ничего, хотя именно из cron конфиги и попадают в веб-корень.
+    $p = runCase('ключ webroot задан, алиаса нет (CLI)', [
+        'maps' => 'C:/DSH/test/web/frontend/config/webguard-maps.auto.conf',
+    ], '', 'C:/DSH/test/web');
+    if (count($p) !== 1) { $fails++; echo "FAIL: не сработал ключ webroot без алиаса\n\n"; }
+
+    // 7. Ключ webroot пуст, алиас есть — работает алиас (web-запрос).
+    $p = runCase('алиас задан, ключ пуст (web)', [
+        'maps' => 'C:/DSH/test/web/frontend/config/webguard-maps.auto.conf',
+    ], $wr, '');
+    if (count($p) !== 1) { $fails++; echo "FAIL: не сработал алиас при пустом ключе\n\n"; }
 
     echo $fails === 0 ? "ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ\n" : "ПРОВАЛЕНО: $fails\n";
     exit($fails === 0 ? 0 : 1);

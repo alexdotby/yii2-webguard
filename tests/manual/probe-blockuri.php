@@ -56,6 +56,14 @@ namespace {
 
     $defaults = require dirname(__DIR__, 2) . '/config/webguard.php';
 
+    /**
+     * Собирает генератор с заданным @webroot (или без него) и настройками.
+     *
+     * @param bool $withAlias Установлен ли алиас @webroot. На путь страницы
+     *                        блокировки он влиять НЕ должен: место хранения
+     *                        задаётся только ключом webroot. Иначе CLI и
+     *                        админка писали бы файл в разные места.
+     */
     function build(array $overrides, $webroot, $withAlias)
     {
         if ($withAlias) {
@@ -85,21 +93,31 @@ namespace {
         echo "  geoblock_sync_conf  : " . $opts['confPath'] . "\n";
         echo "  blockHtmlPath (куда пишем файл) : " . $opts['blockHtmlPath'] . "\n";
         echo "  blockHtmlUri  (что в rewrite)   : " . $opts['blockHtmlUri'] . "\n";
+        echo "  blockHtmlRoot (root в location) : " . $opts['blockHtmlRoot'] . "\n";
         echo "  rewrite в конфиге               : " . $uri . "\n";
 
-        // Главное: URI привязан к файлу директивой alias, поэтому root сайта
-        // на отдачу страницы не влияет.
-        $aliasOk = strpos($loc, 'location = ' . $opts['blockHtmlUri'] . ' {') !== false
-            && strpos($loc, 'alias "' . $opts['blockHtmlPath'] . '";') !== false;
+        // Главное: location задаёт СВОЙ root, поэтому root сайта на отдачу
+        // страницы не влияет. alias использовать НЕЛЬЗЯ — nginx запрещает его
+        // в location, где URI был переписан rewrite'ом.
+        $rootOk = strpos($loc, 'location = ' . $opts['blockHtmlUri'] . ' {') !== false
+            && strpos($loc, 'root "' . $opts['blockHtmlRoot'] . '";') !== false;
 
-        echo "  привязка URI->файл (alias)      : " . ($aliasOk ? 'ЕСТЬ' : 'ОТСУТСТВУЕТ') . "\n";
+        // alias в таком location = alert в логе nginx и 404.
+        $usesAlias = strpos($loc, 'alias "') !== false;
+
+        // Инвариант nginx: файл = root + URI.
+        $pathOk = $opts['blockHtmlPath'] === $opts['blockHtmlRoot'] . $opts['blockHtmlUri'];
 
         // Задвоение каталога webguard/webguard — прежний дефект CLI-ветки.
         $doubled = strpos($opts['blockHtmlPath'], '/webguard/webguard/') !== false;
+
+        echo "  location с root                 : " . ($rootOk ? 'ЕСТЬ' : 'ОТСУТСТВУЕТ') . "\n";
+        echo "  alias в location (запрещён)     : " . ($usesAlias ? 'ЕСТЬ (ошибка!)' : 'нет') . "\n";
+        echo "  инвариант path = root + uri     : " . ($pathOk ? 'да' : 'НЕТ (дефект!)') . "\n";
         echo "  задвоение webguard/webguard     : " . ($doubled ? 'ЕСТЬ (дефект!)' : 'нет') . "\n";
         echo "\n";
 
-        return [$aliasOk, $doubled, $opts];
+        return [$rootOk, $doubled, $usesAlias, $pathOk];
     }
 
     $site = '/var/www/vhosts/test.room/www/new.4mma.ru';
@@ -122,19 +140,56 @@ namespace {
     ];
 
     $fails = 0;
+    $seen = [];
 
     foreach ($cases as $case) {
         list($title, $overrides, $webroot, $withAlias) = $case;
-        list($aliasOk, $doubled) = show($title, $overrides, $webroot, $withAlias);
+        list($rootOk, $doubled, $usesAlias, $pathOk) = show($title, $overrides, $webroot, $withAlias);
 
-        if (!$aliasOk) {
+        if (!$rootOk) {
             $fails++;
-            echo "FAIL: нет привязки URI->файл (alias)\n\n";
+            echo "FAIL: нет location с собственным root\n\n";
         }
         if ($doubled) {
             $fails++;
             echo "FAIL: путь содержит задвоенный каталог webguard/webguard\n\n";
         }
+        if ($usesAlias) {
+            $fails++;
+            echo "FAIL: сгенерирован alias — nginx запрещает его после rewrite\n\n";
+        }
+        if (!$pathOk) {
+            $fails++;
+            echo "FAIL: нарушен инвариант path = root + uri\n\n";
+        }
+
+        $seen[$title] = $overrides;
+    }
+
+    // Решающее свойство: при ОДНИХ И ТЕХ ЖЕ настройках наличие @webroot не
+    // меняет ни путь, ни URI. Иначе админка (web, @webroot есть) и cron (CLI,
+    // @webroot нет) писали бы файл в разные места — именно это и был исходный
+    // дефект «в браузере работает, после cron перестало».
+    unset(\Yii::$aliases['@webroot']);
+    $noAliasBuilder = new NginxConfigBuilder(new SmokeSettings($defaults));
+    $noAlias = $noAliasBuilder->options();
+
+    \Yii::$aliases['@webroot'] = '/var/www/site/frontend/web';
+    $withAliasBuilder = new NginxConfigBuilder(new SmokeSettings($defaults));
+    $withAliasOpts = $withAliasBuilder->options();
+
+    echo "--- @webroot не влияет на путь и URI ---\n";
+    $stablePath = $noAlias['blockHtmlPath'] === $withAliasOpts['blockHtmlPath'];
+    $stableUri  = $noAlias['blockHtmlUri'] === $withAliasOpts['blockHtmlUri'];
+    $stableRoot = $noAlias['blockHtmlRoot'] === $withAliasOpts['blockHtmlRoot'];
+
+    echo "  без @webroot: " . $noAlias['blockHtmlPath'] . "\n";
+    echo "  с @webroot  : " . $withAliasOpts['blockHtmlPath'] . "\n";
+    echo "  одинаковы   : " . (($stablePath && $stableUri && $stableRoot) ? 'да' : 'НЕТ (дефект!)') . "\n\n";
+
+    if (!$stablePath || !$stableUri || !$stableRoot) {
+        $fails++;
+        echo "FAIL: @webroot влияет на размещение страницы блокировки\n\n";
     }
 
     echo $fails === 0 ? "ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ\n" : "ПРОВАЛЕНО: $fails\n";

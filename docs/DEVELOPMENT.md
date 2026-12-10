@@ -176,10 +176,10 @@ vendor/bin/phpunit --configuration tests/phpunit.xml
 ```bash
 php tests/manual/run-tests.php        # 28 юнит-тестов
 php tests/manual/smoke-priority.php   # 12 проверок приоритетов конвейера
-php tests/manual/smoke-nginx.php      # 44 проверки генератора nginx
-php tests/manual/probe-webroot.php    # 5 проверок «путь внутри веб-корня»
-php tests/manual/probe-blockuri.php   # 4 сценария привязки URI->файл (alias)
-php tests/manual/probe-doctor-binding.php  # 5 проверок раздела 7a в doctor
+php tests/manual/smoke-nginx.php      # 46 проверок генератора nginx
+php tests/manual/probe-webroot.php    # 7 проверок «путь внутри веб-корня»
+php tests/manual/probe-blockuri.php   # 4 сценария привязки URI->файл (root)
+php tests/manual/probe-doctor-binding.php  # 6 проверок раздела 7a в doctor
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -198,14 +198,18 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   веб-корня (такой файл отдаётся по HTTP). Проверка не должна ложно
   срабатывать на похожие префиксы (`/web` против `/web2`) и обязана молчать,
   когда веб-корень неизвестен — это и покрывает `probe-webroot.php`;
-* страница блокировки привязана к своему URI директивой
-  `location = <uri> { alias <файл>; }`, поэтому `root` сайта на её отдачу не
-  влияет, а файл может лежать вне `document root`. `probe-blockuri.php`
-  проверяет 4 сценария (CLI без `@webroot`, CLI с явным `webroot`, web-запрос,
-  `confPath` внутри веб-корня) и следит за отсутствием задвоения
-  `webguard/webguard`; `probe-doctor-binding.php` — что раздел 7a читает
-  РЕАЛЬНЫЙ файл конфига и ловит устаревший (без `alias`), а не подтверждает
-  сам себя.
+* страница блокировки получает собственный `location = <uri> { root ...; }`,
+  поэтому `root` сайта на её отдачу не влияет, а файл может лежать вне
+  `document root`. Используется именно `root`: `alias` в location, где URI был
+  переписан `rewrite`'ом, nginx запрещает (alert в логе + 404). Обязательный
+  инвариант — `blockHtmlPath` = `blockHtmlRoot` + `blockHtmlUri`.
+  `probe-blockuri.php` проверяет 4 сценария (CLI без `@webroot`, CLI с явным
+  `webroot`, web-запрос, `confPath` внутри веб-корня), отсутствие `alias`,
+  инвариант пути и то, что `@webroot` вообще НЕ влияет на размещение
+  (иначе админка и cron писали бы файл в разные места);
+  `probe-doctor-binding.php` — что раздел 7a читает РЕАЛЬНЫЙ файл конфига и
+  ловит устаревший (без `location`, либо с запрещённым `alias`), а не
+  подтверждает сам себя.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

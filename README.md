@@ -305,7 +305,7 @@ php yii webguard/sync-nginx --snippet      # куда что положить + 
 |---|---|---|---|
 | `geoblock_sync_maps_path`<br>`/etc/nginx/conf.d/webguard-maps.auto.conf` | `map`, `geo`, `log_format` | **только `http{}`** | в `/etc/nginx/conf.d/` — этот каталог целиком подключается в `http{}` |
 | `geoblock_sync_conf_path`<br>`/etc/nginx/webguard/webguard-blocked.auto.conf` | `set`, `if`, `rewrite` + `location{}` страницы блокировки | **`server{}`** | в «Дополнительные директивы nginx» Plesk (это `server{}`) |
-| страница блокировки (`.html`) | статика | — | отдаётся через `rewrite` + `location = <uri> { alias <файл>; }` |
+| страница блокировки (`.html`) | статика | — | отдаётся через `rewrite` + `location = <uri> { root <каталог>; }` |
 
 ⚠️ **`blocked`-файл нельзя класть в `/etc/nginx/conf.d/`.**
 
@@ -357,23 +357,41 @@ Glob-маска (`webguard-maps.*.conf`) не роняет nginx, если фа�
 ### Страница блокировки: URI привязан к файлу
 
 В `blocked`-конфиг добавляется блок, который связывает адрес страницы с её
-файлом **явно**:
+каталогом **явно**:
 
 ```nginx
-location = /webguard/webguard-blocked.html {
-    alias "/etc/nginx/webguard/webguard-blocked.html";
+location = /webguard-blocked.html {
+    root "/etc/nginx/webguard";
 }
 ```
 
 Это важно, потому что `rewrite` лишь меняет URI, а файл nginx ищет
-относительно `root` сайта. Без явной привязки любое расхождение между
-вычисленным путём и URI давало **404 на странице блокировки**, причём
-синхронизация отчитывалась об успехе. С `alias`:
+относительно `root` — по умолчанию `root` **сайта**. Без своего блока любое
+расхождение между вычисленным путём и URI давало **404 на странице
+блокировки**, причём синхронизация отчитывалась об успехе. Со своим `root`:
 
 * `root` сайта на отдачу страницы не влияет;
 * файл можно держать **вне** `document root` (рекомендуется `/etc/nginx/`) —
   он больше не отдаётся по HTTP как обычная статика;
 * ключ `webroot` не обязателен.
+
+⚠️ **Используется `root`, а не `alias`, и это принципиально.** В location,
+где URI был переписан (`rewrite`), nginx **запрещает** `alias` — в лог идёт
+
+```
+[alert] "alias" cannot be used in location "/webguard-blocked.html"
+        where URI was rewritten
+```
+
+и страница отдаёт 404. Проверка живёт в `ngx_http_map_uri_to_path()`
+(`ngx_http_core_module.c`):
+
+```c
+if (alias && (!r->valid_location || r->uri_changed)) { /* alert */ }
+```
+
+У `root` такого ограничения нет, поэтому генерируется `root`. Обязательный
+инвариант: **`blockHtmlPath` = `blockHtmlRoot` + `blockHtmlUri`**.
 
 ⚠️ Из-за `location{}` внутри `blocked`-файл подключается **только на уровне
 `server{}`**. Вложить его в другой `location{}` нельзя — nginx ответит
@@ -381,16 +399,18 @@ location = /webguard/webguard-blocked.html {
 
 Где именно лежит HTML-файл, определяет ключ `webroot` (по умолчанию пуст):
 
-| `webroot` | `geoblock_sync_conf_path` | Куда пишется HTML |
-|---|---|---|
-| пусто | вне веб-корня | рядом с conf-файлом |
-| задан | вне веб-корня | `<webroot>/webguard/` |
-| задан | внутри веб-корня | рядом с conf-файлом |
+| `webroot` | Куда пишется HTML |
+|---|---|
+| пусто | рядом с conf-файлом |
+| задан | `<webroot>/webguard/` |
 
-⚠️ **В консоли `@webroot` не определён.** Алиас ставит только
-`yii\web\Application`, поэтому при запуске `yii webguard/sync-nginx` из cron
-пустое значение `webroot` означает «рядом с conf-файлом». Если нужен именно
-`<document root>/webguard/`, укажите путь явно:
+⚠️ **Алиас `@webroot` намеренно НЕ используется.** Его ставит только
+`yii\web\Application`, поэтому в CLI он пуст, и раньше путь зависел от того,
+кто запустил синхронизацию: админка (web-запрос) писала файл в одно место,
+а `yii webguard/sync-nginx` из cron — в другое. Теперь размещение зависит
+**только** от ключа `webroot`, поэтому результат одинаков в CLI и в web.
+
+Задайте `webroot`, если хотите держать HTML внутри сайта:
 
 ```php
 // params-local.php
