@@ -181,6 +181,8 @@ php tests/manual/probe-webroot.php    # 7 проверок «путь внутр
 php tests/manual/probe-blockuri.php   # 4 сценария привязки URI->файл (root)
 php tests/manual/probe-doctor-binding.php  # 6 проверок раздела 7a в doctor
 php tests/manual/probe-live-case.php  # пути боевой конфигурации (Plesk)
+php tests/manual/probe-master-switches.php  # 3 главных выключателя разделов
+php tests/manual/probe-config-coherence.php # связность переменных при любых флагах
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -216,7 +218,17 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   НЕ переезжает при заданном `webroot`. Проба появилась после реальной
   регрессии: код дописывал `/webguard` к `webroot`, уже указывающему на
   каталог `webguard`, и путь превращался в `.../webguard/webguard/…`.
-  Ключ `webroot` означает ровно каталог для файла, без добавления сегментов.
+  Ключ `webroot` означает ровно каталог для файла, без добавления сегментов;
+* `probe-master-switches.php` проверяет, что генератор уважает ГЛАВНЫЕ
+  выключатели разделов (`geoblock_enabled`, `whitelist_enabled`,
+  `blacklist_enabled`) — иначе выключенный в настройках раздел продолжает
+  блокировать на уровне nginx, хотя PHP его уже пропускает. Дефект был
+  унаследован от Joomla-плагина;
+* `probe-config-coherence.php` собирает конфиги при всех комбинациях
+  выключателей и проверяет, что каждая упомянутая переменная `$webguard_*`
+  где-то определена (`map` / `geo` / `set`). Иначе nginx не стартует с
+  `unknown "webguard_..." variable` — особенно когда `map` гео-блокировки
+  больше не генерируется.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

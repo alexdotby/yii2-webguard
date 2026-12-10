@@ -265,13 +265,13 @@ return [
 
 | Ключ | По умолчанию | Смысл |
 |---|---|---|
-| `geoblock_enabled` | `0` | включить гео-блокировку |
+| `geoblock_enabled` | `0` | **главный выключатель** гео-блокировки (влияет и на nginx) |
 | `geoblock_mode` | `blacklist` | `blacklist` — блокировать перечисленные страны; `whitelist` — пропускать только их |
 | `geoblock_preset` | `''` | `cis`, `cis_border`, `all` — готовые наборы стран (перекрывает `geoblock_countries`) |
 | `geoblock_countries` | `RU,CN,KP,IR` | коды ISO 3166-1 alpha-2 через запятую |
 | `geoblock_header_key` | `X-Geoip-Country-Code` | заголовок с кодом страны; ставит **только** nginx |
-| `whitelist_enabled` | `0` | белый список (`wl_*`: UTM, IP, Referrer, URL) |
-| `blacklist_enabled` | `0` | чёрный список (`bl_*`: IP и URL) |
+| `whitelist_enabled` | `0` | **главный выключатель** белого списка (`wl_*`: UTM, IP, Referrer, URL) |
+| `blacklist_enabled` | `0` | **главный выключатель** чёрного списка (`bl_*`: IP и URL) |
 | `captcha_enabled` | `0` | вместо жёсткой блокировки показывать SmartCaptcha |
 | `botdetect_enabled` | `0` | проверка поддельных роботов (DNS → WHOIS) |
 | `logger_enabled` | `1` | писать события в журнал |
@@ -280,6 +280,19 @@ return [
 | `geoblock_sync_maps_path` | `/etc/nginx/conf.d/webguard-maps.auto.conf` | maps-конфиг, контекст `http{}` |
 | `geoblock_sync_conf_path` | `/etc/nginx/webguard/webguard-blocked.auto.conf` | blocked-конфиг, контекст `server{}` (не в `conf.d`!) |
 | `webroot` | `''` | каталог для HTML страницы блокировки; пусто — рядом с conf-файлом |
+
+⚠️ **Главные выключатели действуют и на nginx.** `geoblock_enabled = 0`
+означает, что блокировка по странам не работает **нигде** — ни в PHP, ни в
+nginx (карта `map` просто не генерируется). То же для `whitelist_enabled` и
+`blacklist_enabled`. Раньше nginx их игнорировал, и выключенный раздел
+продолжал блокировать; состояние выключателей видно в шапке конфига:
+
+```
+# Geo blocking: DISABLED (geoblock_enabled = 0)
+# Whitelist: DISABLED (whitelist_enabled = 0)
+# Blacklist: enabled
+```
+
 
 ⚠️ **Заголовок страны подделываемый.** Guard читает
 `X-Geoip-Country-Code`, который должен ставить ваш nginx. Если приложение

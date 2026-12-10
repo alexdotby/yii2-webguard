@@ -36,7 +36,12 @@ $defaults = require dirname(__DIR__, 2) . '/config/webguard.php';
 // подмешиваем прямо в defaults — аналог сохранённых настроек.
 $overrides = [
     'geoblock_sync_server' => 1,
+    // ГЛАВНЫЕ выключатели разделов включены намеренно: генератор обязан их
+    // уважать (иначе nginx блокирует то, что в PHP выключено). Без этих строк
+    // пример «все правила включены» был бы некорректен.
     'geoblock_enabled' => 1,
+    'whitelist_enabled' => 1,
+    'blacklist_enabled' => 1,
     'geoblock_mode' => 'blacklist',
     'geoblock_countries' => 'RU, CN, KP',
     'geoblock_missing_action' => 'deny',

@@ -233,6 +233,66 @@ nginx -t && nginx -s reload
 
 ---
 
+## Выключил раздел в настройках, а nginx всё равно блокирует
+
+Симптом: в настройках выставлено `geoblock_enabled = 0` (или
+`whitelist_enabled = 0`, или `blacklist_enabled = 0`), PHP-блокировка при этом
+действительно не срабатывает, но nginx продолжает блокировать запросы — то
+есть посетитель видит страницу блокировки.
+
+Причина: генератор nginx **не читал главные выключатели разделов**. В
+PHP-конвейере эти флаги проверяются первым делом:
+
+| Флаг | Где проверяется в PHP |
+|---|---|
+| `geoblock_enabled` | `GeoblockGuard::check()` |
+| `whitelist_enabled` | `WhitelistGuard::check()` |
+| `blacklist_enabled` | `BlacklistGuard::checkIp()/checkUrl()` |
+
+а `NginxConfigBuilder::options()` их не запрашивал вовсе, поэтому `map` по
+странам и `if`, поднимающий `$webguard_block`, генерировались **безусловно**.
+PHP и nginx расходились: выключенный в настройках раздел продолжал работать
+на уровне nginx. Проверялось на `geoblock_mode = whitelist`: при
+`geoblock_enabled = 0` конфиг был байт в байт таким же, как при `= 1`.
+
+Дефект унаследован от Joomla-плагина: в `helpers/nginxsync.php` оригинала
+`geoblock_enabled` тоже не читается (в отличие от `helpers/geoblock.php`).
+
+**Решение.** Генератор учитывает главные выключатели:
+
+* `geoblock_enabled = 0` → блок `map ... $webguard_geo_block` не генерируется,
+  и условие `if ($webguard_geo_block = 1)` в location тоже отсутствует;
+* `whitelist_enabled = 0` → не генерируются ни `geo $webguard_ip_whitelist`,
+  ни карты Referrer/URL белого списка, ни условия их пропуска (включая UTM);
+* `blacklist_enabled = 0` → не генерируются карты и условия чёрного списка.
+
+Состояние выключателей теперь видно в шапке конфига:
+
+```
+# Geo blocking: DISABLED (geoblock_enabled = 0)
+# Whitelist: DISABLED (whitelist_enabled = 0)
+# Blacklist: enabled
+```
+
+Порядок действий:
+
+```bash
+php yii webguard/sync-nginx      # перезаписать конфиги
+php yii webguard/doctor          # раздел 4 покажет действующие значения
+```
+
+⚠️ **Проверьте, что задумано именно это.** Если вы выключали
+`geoblock_enabled`, но блокировка по странам нужна, её придётся включить
+обратно: раньше nginx работал «сам по себе» и это маскировало выключенный
+раздел.
+
+Проверки: `tests/manual/probe-master-switches.php` (все три выключателя),
+`tests/manual/probe-config-coherence.php` (в каждой комбинации выключателей
+каждая переменная `$webguard_*` определена — иначе nginx не стартует с
+`unknown variable`).
+
+---
+
 ## Страница блокировки отдаёт 404
 
 Симптом: PHP-блокировка работает, а при блокировке на уровне nginx вместо
