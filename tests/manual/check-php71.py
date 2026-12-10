@@ -48,8 +48,26 @@ PHP = find_php()
 
 problems = []
 
+
+def project_php():
+    """Все .php проекта, КРОМЕ скачанных сторонних фреймворков.
+
+    tests/manual/vendor-yii2/ — настоящий yii2, скачанный fetch-yii2.py для
+    probe-log-output.php. Он написан на PHP 8+ (match, catch без переменной,
+    промоушен), и проверять его на совместимость с 7.1 бессмысленно: он лежит
+    в .gitignore и в поставку не входит. Без этого исключения чекер валился бы
+    на чужом коде и маскировал реальные проблемы пакета.
+    """
+    skip = ('vendor-yii2',)
+    for path in sorted(ROOT.rglob('*.php')):
+        rel = path.relative_to(ROOT)
+        if any(part in skip for part in rel.parts):
+            continue
+        yield path
+
+
 # --- 1. Открывающий тег ---------------------------------------------------
-for path in sorted(ROOT.rglob('*.php')):
+for path in project_php():
     text = path.read_text(encoding='utf-8', errors='ignore')
     if not text.lstrip().startswith('<?php'):
         problems.append('%s: нет открывающего тега <?php' % path.relative_to(ROOT))
@@ -93,7 +111,7 @@ BANNED = [
 
 for label, pattern, ver in BANNED:
     rx = re.compile(pattern, re.M)
-    for path in sorted(ROOT.rglob('*.php')):
+    for path in project_php():
         text = path.read_text(encoding='utf-8', errors='ignore')
         code = strip_noise(text)
         for m in rx.finditer(code):
@@ -104,7 +122,7 @@ for label, pattern, ver in BANNED:
 # --- 2b. Heredoc с запятой после маркера (PHP 7.3+) -----------------------
 HEREDOC_COMMA = re.compile(r'^\s*([A-Z][A-Z0-9_]*)\s*,\s*$', re.M)
 IN_HEREDOC = re.compile(r"<<<'?([A-Z][A-Z0-9_]*)'?")
-for path in sorted(ROOT.rglob('*.php')):
+for path in project_php():
     text = path.read_text(encoding='utf-8', errors='ignore')
     open_markers = set(IN_HEREDOC.findall(text))
     if not open_markers:

@@ -188,9 +188,24 @@ php tests/manual/probe-doctor-dryrun.php # предупреждение dryRun +
 php tests/manual/probe-dryrun-geo.php # dryRun + гео: пустая страна и причины
 php tests/manual/probe-context-country.php # чтение кода страны из $_SERVER
 php tests/manual/probe-usersconfig.php # разбор боевого params-local.php владельца
+php tests/manual/probe-doctor-log.php # диагностика лог-таргетов в doctor
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
+
+Отдельно — проба на НАСТОЯЩЕМ yii2 (фреймворк качается, в репозиторий не
+кладётся, ~19 МБ; каталог в `.gitignore`):
+
+```bash
+python tests/manual/fetch-yii2.py     # однократно: кладёт yii2 в tests/manual/vendor-yii2/
+php tests/manual/probe-log-output.php # logVars/traceLevel/categories на реальном Target
+```
+
+Почему отдельный скрипт: проверяется поведение `yii\log\Target`
+(`getContextMessage()`, `filterMessages()`) на настоящем фреймворке, а не на
+имитации — иначе проба подтверждала бы мои же догадки. Скачивание сделано на
+Python, потому что Windows-curl в этой среде падает с
+`schannel: AcquireCredentialsHandle failed`.
 
 Отдельно покрыты:
 

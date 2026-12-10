@@ -216,6 +216,10 @@ class DoctorController extends Controller
             $problems[] = "Нет компонента 'cache' — кэш проверок ботов работать не будет.";
         }
 
+        // Как выглядит лог 'webguard' в файле: шумные настройки не ошибка, но
+        // именно они превращают одну строку блокировки в дамп всего запроса.
+        $this->printLogTargets();
+
         // --- 6. vendor/yiisoft/extensions.php ---------------------------------
         $this->stdout("\n6. Плагин composer\n", Console::FG_YELLOW);
 
@@ -432,6 +436,148 @@ class DoctorController extends Controller
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
             Console::FG_GREY
         );
+    }
+
+    /**
+     * Показывает, как события 'webguard' выглядят в файловом логе Yii.
+     *
+     * Пакет пишет в штатный лог одну строку на событие
+     * (`Yii::info($event . ': ' . $message, 'webguard')`). Но в файле рядом с
+     * ней оказываются ДВЕ вещи, которых пакет не добавляет:
+     *
+     *   1. дамп $_GET/$_POST/$_FILES/$_COOKIE/$_SESSION/$_SERVER — это
+     *      `yii\log\Target::$logVars` (по умолчанию все шесть). Выводится
+     *      ОДНОЙ отдельной записью с категорией 'application' на каждый пакет
+     *      сообщений, поэтому выглядит как «мусор после полезной строки»;
+     *   2. строки «in .../Logger.php:103» — это `traceLevel` компонента log
+     *      (`YII_DEBUG ? 3 : 0` в шаблоне advanced).
+     *
+     * Обе настройки — в ведении приложения, а не пакета, поэтому здесь только
+     * диагностика: что именно попадёт в лог и как это убрать.
+     *
+     * @return void
+     */
+    protected function printLogTargets()
+    {
+        /** @var \yii\log\Dispatcher|null $log */
+        $log = Yii::$app->has('log', true) ? Yii::$app->get('log', false) : null;
+
+        if ($log === null || !isset($log->targets)) {
+            $this->stdout(
+                "     канал лога 'webguard': компонент log не настроен — события\n"
+                . "     идут только в таблицу webguard_log (журнал в админке).\n",
+                Console::FG_GREY
+            );
+
+            return;
+        }
+
+        $this->stdout("     канал лога 'webguard' (Yii::info):\n", Console::FG_GREY);
+
+        $traceLevel = isset($log->traceLevel) ? (int) $log->traceLevel : 0;
+        $found      = false;
+
+        foreach ($log->targets as $name => $target) {
+            if (!$this->targetHandlesCategory($target, 'webguard')) {
+                continue;
+            }
+
+            $found = true;
+
+            $logVars = property_exists($target, 'logVars') ? $target->logVars : [];
+            $file    = property_exists($target, 'logFile') ? (string) $target->logFile : '';
+
+            $this->stdout(
+                '       ' . (is_string($name) ? $name : get_class($target))
+                . ($file !== '' ? ' → ' . $file : '') . "\n",
+                Console::FG_GREY
+            );
+
+            // Дамп суперглобалов — главный источник «лишнего».
+            if ($logVars === []) {
+                $this->stdout("         logVars = [] — дампа \$_GET/\$_COOKIE не будет\n", Console::FG_GREY);
+            } else {
+                $this->stdout(
+                    '         logVars = ' . implode(', ', (array) $logVars)
+                    . " — в лог попадёт ДАМП этих переменных\n",
+                    Console::FG_YELLOW
+                );
+                $this->stdout(
+                    "         чтобы оставить только строку события, задайте в этом\n"
+                    . "         target: 'logVars' => []\n",
+                    Console::FG_GREY
+                );
+            }
+
+            if ($traceLevel > 0) {
+                $this->stdout(
+                    "         traceLevel = {$traceLevel} — к каждой строке добавятся\n"
+                    . "         {$traceLevel} строки 'in .../файл.php:NN'. Для чистого лога\n"
+                    . "         задайте 'traceLevel' => 0 (в шаблоне advanced он равен\n"
+                    . "         YII_DEBUG ? 3 : 0).\n",
+                    Console::FG_YELLOW
+                );
+            }
+        }
+
+        if (!$found) {
+            $this->stdout(
+                "       ни один target не принимает категорию 'webguard' —\n"
+                . "       события PHP попадут только в таблицу webguard_log.\n",
+                Console::FG_GREY
+            );
+        }
+    }
+
+    /**
+     * Принимает ли лог-таргет сообщения указанной категории.
+     *
+     * Повторяет правила yii\log\Target::filterMessages(): пустой categories
+     * означает «любые», звёздочка в конце — совпадение по префиксу, а except
+     * исключает категорию даже из разрешённых.
+     *
+     * @param object $target
+     * @param string $category
+     * @return bool
+     */
+    protected function targetHandlesCategory($target, $category)
+    {
+        $categories = property_exists($target, 'categories') ? (array) $target->categories : [];
+        $except     = property_exists($target, 'except') ? (array) $target->except : [];
+
+        $matched = $categories === [];
+
+        foreach ($categories as $pattern) {
+            if ($pattern === $category) {
+                $matched = true;
+                break;
+            }
+
+            $pattern = (string) $pattern;
+            if ($pattern !== '' && substr($pattern, -1) === '*'
+                && strpos($category, rtrim($pattern, '*')) === 0
+            ) {
+                $matched = true;
+                break;
+            }
+        }
+
+        if (!$matched) {
+            return false;
+        }
+
+        foreach ($except as $pattern) {
+            $pattern = (string) $pattern;
+            $prefix  = rtrim($pattern, '*');
+
+            if (($category === $pattern || $prefix !== $pattern)
+                && strpos($category, $prefix) === 0
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

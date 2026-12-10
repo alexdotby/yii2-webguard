@@ -275,6 +275,81 @@ Joomla. Поддерживаются все три написания ключа
 
 ---
 
+## В логе рядом со строкой блокировки — дамп `$_GET`/`$_COOKIE` и трассировка
+
+Симптом: в лог-файле вместо одной строки о блокировке лежит дамп всего запроса
+и три строки `in .../Logger.php:103`:
+
+```
+2026-12-10 13:09:17 [48.102.3.40][-][-][info][webguard] GEOBLOCK_DE: Blocked
+    in .../src/Service/Logger.php:103
+    in .../src/Service/Blocker.php:112
+    in .../src/Service/Blocker.php:100
+2026-12-10 13:09:17 [48.102.3.40][-][-][info][application] $_GET = []
+$_POST = []
+$_COOKIE = [ 'advanced-frontend' => '...' ]
+$_SESSION = [ 'itemsCounter' => 168 ]
+```
+
+**Это не код пакета.** Пакет пишет ровно одну строку —
+`Yii::info($event . ': ' . $message, 'webguard')` (`Logger.php:103`). Остальное
+добавляет сам Yii, и обе настройки — в ведении приложения:
+
+| Лишнее | Откуда | Как убрать |
+|---|---|---|
+| Дамп `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` (по умолчанию все шесть) | `'logVars' => []` |
+| Строки `in .../файл.php:NN` | `traceLevel` компонента `log` | `'traceLevel' => 0` |
+
+Механика: `Target::getContextMessage()` делает
+`ArrayHelper::filter($GLOBALS, $this->logVars)` и добавляет результат **одной
+отдельной записью** с категорией `application` на каждый пакет сообщений —
+поэтому дамп выглядит как «мусор после полезной строки». Трассировка
+добавляется в `Logger::log()`, когда `traceLevel > 0`.
+
+**Решение** — «только строка о блокировке»:
+
+```php
+'components' => [
+    'log' => [
+        'traceLevel' => 0,                   // убирает "in .../файл.php:NN"
+        'targets' => [
+            [
+                'class'      => 'yii\log\FileTarget',
+                'levels'     => ['info', 'error'],
+                'categories' => ['webguard'],  // только события WebGuard
+                'logFile'    => '@runtime/logs/webguard.log',
+                'logVars'    => [],            // убирает дамп суперглобальных
+            ],
+        ],
+    ],
+],
+```
+
+Результат:
+
+```
+2026-12-10 13:09:17 [48.102.3.40][-][-][info][webguard] GEOBLOCK_DE: Blocked
+```
+
+`webguard/doctor` (раздел 5) теперь сам показывает действующие targets, их
+`logVars`, `traceLevel` и что именно попадёт в лог.
+
+⚠️ **`logVars` — глобальная настройка.** Задавайте `'logVars' => []` у target'а
+с `'categories' => ['webguard']`, а не у всех таргетов, если дамп нужен для
+отладки остального приложения.
+
+⚠️ **Дамп содержит секреты:** идентификаторы сессий, CSRF-токены,
+пользовательские данные из `$_COOKIE`/`$_SESSION`.
+
+⚠️ **`categories` отсекает остальное.** С `'categories' => ['webguard']` в файл
+не попадут ошибки приложения и пакета. Нужны и они — заведите второй target с
+`'levels' => ['error', 'warning']`.
+
+Проверка: `tests/manual/probe-log-output.php` (на настоящем yii2 2.0.49) и
+`tests/manual/probe-doctor-log.php`.
+
+---
+
 ## PHP не пишет лог геоблока в `geoblock_sync_log_path`
 
 Симптом: указан `geoblock_sync_log_path` (например, в удобный каталог внутри

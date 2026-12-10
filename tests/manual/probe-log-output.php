@@ -1,0 +1,275 @@
+<?php
+/**
+ * Проверка: как убрать из лога лишнее, оставив только строку о блокировке.
+ *
+ * Запуск: php tests/manual/probe-log-output.php
+ *
+ * Используется НАСТОЯЩИЙ yii2 2.0.49 (tests/manual/../../../_yii2ref), поэтому
+ * проверяются реальные Target::getContextMessage(), Logger::log() и
+ * FileTarget::export(), а не их имитация.
+ *
+ * Разбираются три источника «лишнего» в записи:
+ *
+ *   1. Дамп $_GET/$_POST/$_FILES/$_COOKIE/$_SESSION — это Target::$logVars,
+ *      который FileTarget добавляет ОДИН раз на пакет сообщений как отдельную
+ *      запись с категорией 'application'.
+ *   2. Три строки "in .../Logger.php:103" — это Logger::$traceLevel.
+ *   3. Категория 'webguard' фильтруется Target::$categories.
+ */
+
+namespace {
+
+    define('YII_BEGIN_TIME', microtime(true));
+
+    // Фреймворк качается отдельно (в репозиторий не кладётся):
+    //     python tests/manual/fetch-yii2.py
+    $fw = __DIR__ . '/vendor-yii2/yii2-2.0.49/framework';
+
+    define('YII2_PATH', str_replace('\\', '/', $fw));
+
+    if (!is_dir($fw)) {
+        fwrite(STDERR, "Не найден yii2 по пути $fw\n");
+        fwrite(STDERR, "Скачайте: python tests/manual/fetch-yii2.py\n");
+        exit(2);
+    }
+
+    require $fw . '/BaseYii.php';
+    // 'Yii' — это alias класса BaseYii (так делает framework/Yii.php).
+    class_alias('yii\BaseYii', 'Yii');
+    // Порядок важен: BaseObject implements Configurable, Component extends BaseObject.
+    require $fw . '/base/Configurable.php';
+    require $fw . '/base/BaseObject.php';
+    require $fw . '/base/Component.php';
+    require $fw . '/helpers/BaseArrayHelper.php';
+    require $fw . '/helpers/ArrayHelper.php';
+    require $fw . '/helpers/BaseStringHelper.php';
+    require $fw . '/helpers/StringHelper.php';
+    require $fw . '/helpers/BaseVarDumper.php';
+    require $fw . '/helpers/VarDumper.php';
+    require $fw . '/helpers/BaseFileHelper.php';
+    require $fw . '/helpers/FileHelper.php';
+    require $fw . '/log/Logger.php';
+    require $fw . '/log/Target.php';
+    require $fw . '/log/Dispatcher.php';
+    require $fw . '/log/FileTarget.php';
+
+    /**
+     * Минимальное приложение: Target::getMessagePrefix() и FileTarget::init()
+     * обращаются к Yii::$app.
+     */
+    class ProbeApp
+    {
+        public $runtime = '';
+
+        public function __construct($runtime)
+        {
+            $this->runtime = $runtime;
+        }
+
+        public function getRuntimePath() { return $this->runtime; }
+        public function getRequest() { return null; }
+        public function has($id, $checkInstance = false) { return false; }
+        public function get($id, $throwException = true) { return null; }
+        public function getSession() { return null; }
+        public function getUser() { return null; }
+    }
+
+    use yii\log\Dispatcher;
+    use yii\log\FileTarget;
+    use yii\log\Logger;
+
+    $tmp = sys_get_temp_dir() . '/wg-log-' . substr(md5((string) mt_rand()), 0, 6);
+    @mkdir($tmp, 0777, true);
+
+    Yii::$app = new ProbeApp($tmp);
+    Yii::setAlias('@app', $tmp);
+
+    // Yii::createObject() (через него Dispatcher строит targets) в реальном
+    // приложении использует DI-контейнер. Без него BaseYii::createObject()
+    // падает на null->get(). Настоящий контейнер требует ещё нескольких
+    // классов, поэтому подставляем минимальную заглушку — она умеет ровно то,
+    // что нужно: создать объект по конфигу.
+    Yii::$container = new class {
+        public function get($class, $params = [], $config = [])
+        {
+            return new $class($config);
+        }
+    };
+
+    $fails = 0;
+
+    /**
+     * Прогоняет один набор настроек и возвращает содержимое лог-файла.
+     *
+     * @param array $targetConfig
+     * @param int   $traceLevel
+     * @return string
+     */
+    function runLog(array $targetConfig, $traceLevel = 0)
+    {
+        global $tmp;
+
+        // Суперглобальные «шумы» — как в реальном запросе владельца.
+        $_GET     = [];
+        $_POST    = [];
+        $_FILES   = [];
+        $_COOKIE  = ['advanced-frontend' => 'lh2fio5th2lqt4b5qk97psuvv7'];
+        $_SESSION = ['itemsCounter' => 168, 'JivoLoaded' => 1];
+        $_SERVER  = ['REMOTE_ADDR' => '48.102.3.40'];
+
+        $file = $tmp . '/case-' . substr(md5(serialize([$targetConfig, $traceLevel])), 0, 8) . '.log';
+        @unlink($file);
+
+        $logger = new Logger();
+        $logger->traceLevel = $traceLevel;
+
+        $dispatcher = new Dispatcher([
+            'logger'  => $logger,
+            'targets' => [array_merge([
+                'class'   => 'yii\log\FileTarget',
+                'logFile' => $file,
+                'levels'  => ['error', 'warning', 'info'],
+            ], $targetConfig)],
+        ]);
+
+        // Сообщение ровно такое, как его пишет Logger::event().
+        $logger->log('GEOBLOCK_DE: Blocked', Logger::LEVEL_INFO, 'webguard');
+        $logger->flush(true);
+
+        return is_file($file) ? file_get_contents($file) : '(файл не создан)';
+    }
+
+    // ===============================================================
+    // 1. Как у владельца сейчас: logVars по умолчанию + traceLevel = 3.
+    // ===============================================================
+    echo "### 1. Текущее поведение (logVars по умолчанию, traceLevel = 3)\n\n";
+
+    $out = runLog(['categories' => ['webguard']], 3);
+    echo $out;
+
+    // ВАЖНО: пути в traссировке идут с ОБРАТНЫМИ слэшами на Windows, поэтому
+    // проверять нужно нормализованную строку — иначе тест ложно «не находит»
+    // трассировку.
+    $norm     = str_replace('\\', '/', $out);
+    $hasDump  = strpos($out, '$_GET') !== false || strpos($out, '$_COOKIE') !== false;
+    $hasTrace = strpos($norm, 'in C:/DSH') !== false;
+
+    echo "  дамп суперглобалов : " . ($hasDump ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  строки трассировки : " . ($hasTrace ? 'ЕСТЬ (лишнее)' : 'нет') . "\n\n";
+
+    if (!$hasDump || !$hasTrace) {
+        $fails++;
+        echo "FAIL: ожидались и дамп, и трассировка — иначе нечего чинить\n\n";
+    }
+
+    // ===============================================================
+    // 2. logVars => [] и traceLevel = 0 — только строка блокировки.
+    // ===============================================================
+    echo "### 2. После настройки (logVars => [], traceLevel = 0)\n\n";
+
+    $out = runLog(['categories' => ['webguard'], 'logVars' => []], 0);
+    echo $out;
+
+    $norm     = str_replace('\\', '/', $out);
+    $hasDump  = strpos($out, '$_GET') !== false || strpos($out, '$_COOKIE') !== false;
+    $hasTrace = strpos($norm, 'in C:/DSH') !== false;
+    $hasBlock = strpos($out, 'GEOBLOCK_DE: Blocked') !== false;
+
+    echo "  строка блокировки  : " . ($hasBlock ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  дамп суперглобалов : " . ($hasDump ? 'ЕСТЬ' : 'нет') . "\n";
+    echo "  строки трассировки : " . ($hasTrace ? 'ЕСТЬ' : 'нет') . "\n";
+    echo "  строк в файле      : " . count(array_filter(explode("\n", trim($out)))) . "\n\n";
+
+    if ($hasDump || $hasTrace) {
+        $fails++;
+        echo "FAIL: лишнее осталось\n\n";
+    }
+    if (!$hasBlock) {
+        $fails++;
+        echo "FAIL: строка блокировки потерялась\n\n";
+    }
+
+    // ===============================================================
+    // 3. Частичный logVars — если дамп нужен, но не весь.
+    // ===============================================================
+    echo "### 3. Частичный logVars (только \$_SERVER, с маскированием cookie)\n\n";
+
+    $out = runLog([
+        'categories' => ['webguard'],
+        'logVars'    => ['_SERVER'],
+    ], 0);
+    echo $out;
+
+    $hasCookie = strpos($out, 'advanced-frontend') !== false;
+    echo "  cookie в логе      : " . ($hasCookie ? 'ЕСТЬ' : 'нет') . "\n\n";
+
+    if ($hasCookie) {
+        $fails++;
+        echo "FAIL: cookie попал в лог, хотя logVars = ['_SERVER']\n\n";
+    }
+
+    // ===============================================================
+    // 4. Побочный эффект: categories => ['webguard'] глушит ВСЁ остальное,
+    //    включая ошибки приложения. Проверяем, что это осознанный выбор.
+    // ===============================================================
+    echo "### 4. Что теряется при categories => ['webguard']\n\n";
+
+    $file = $tmp . '/mixed.log';
+    @unlink($file);
+
+    $_GET = [];
+    $_POST = [];
+    $_FILES = [];
+    $_COOKIE = [];
+    $_SESSION = [];
+    $_SERVER = [];
+
+    $logger = new Logger();
+    $logger->traceLevel = 0;
+
+    $dispatcher = new Dispatcher([
+        'logger'  => $logger,
+        'targets' => [[
+            'class'      => 'yii\log\FileTarget',
+            'logFile'    => $file,
+            'levels'     => ['error', 'warning', 'info'],
+            'categories' => ['webguard'],
+            'logVars'    => [],
+        ]],
+    ]);
+
+    $logger->log('GEOBLOCK_DE: Blocked', Logger::LEVEL_INFO, 'webguard');
+    $logger->log('Что-то сломалось в приложении', Logger::LEVEL_ERROR, 'application');
+    $logger->flush(true);
+
+    $out = is_file($file) ? file_get_contents($file) : '';
+    echo $out;
+
+    $keptBlock = strpos($out, 'GEOBLOCK_DE') !== false;
+    $keptApp   = strpos($out, 'Что-то сломалось') !== false;
+    $appEntry  = strpos($out, '[application]') !== false;
+
+    echo "  запись webguard    : " . ($keptBlock ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  запись application : " . ($keptApp ? 'ЕСТЬ' : 'нет (отфильтрована)') . "\n";
+    echo "  контекст-запись [application] : " . ($appEntry ? 'ЕСТЬ' : 'нет') . "\n\n";
+
+    if (!$keptBlock) {
+        $fails++;
+        echo "FAIL: запись webguard потерялась\n\n";
+    }
+
+    echo "  ВЫВОД: categories => ['webguard'] отсекает и ошибки приложения\n";
+    echo "  (в том числе от самого пакета — Yii::error в Logger::event).\n";
+    echo "  Владельцу, который хочет видеть только блокировки, это подходит;\n";
+    echo "  если нужны и ошибки — добавьте 'application' и/или категорию\n";
+    echo "  пакета, но тогда вернутся чужие записи.\n\n";
+
+    // Чистка.
+    foreach (glob($tmp . '/*.log') as $f) {
+        @unlink($f);
+    }
+    @rmdir($tmp);
+
+    echo $fails === 0 ? "ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ\n" : "ПРОВАЛЕНО: $fails\n";
+    exit($fails === 0 ? 0 : 1);
+}

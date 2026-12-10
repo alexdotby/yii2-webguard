@@ -10,6 +10,10 @@ composer.lock
 # Артефакты smoke-прогонов (генерируются tests/manual/*.php)
 /tests/manual/out/
 
+# Настоящий yii2 для probe-log-output.php (~19 МБ).
+# Качается скриптом: python tests/manual/fetch-yii2.py
+/tests/manual/vendor-yii2/
+
 # IDE
 /.idea/
 /.vscode/

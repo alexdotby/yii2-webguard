@@ -591,12 +591,86 @@ access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_blo
 'log' => [
     'targets' => [
         [
-            'class'    => 'yii\log\FileTarget',
-            'levels'   => ['info', 'error'],
+            'class'      => 'yii\log\FileTarget',
+            'levels'     => ['info', 'error'],
             'categories' => ['webguard'],
-            'logFile'  => '@runtime/logs/webguard.log',
+            'logFile'    => '@runtime/logs/webguard.log',
+            // Чтобы в файле была ТОЛЬКО строка события — см. ниже.
+            'logVars'    => [],
         ],
     ],
+],
+```
+
+### Как убрать из лога лишнее
+
+Пакет пишет в лог **одну строку** на событие:
+
+```php
+Yii::info($event . ': ' . $message, 'webguard');
+```
+
+Но рядом в файле оказываются ещё две вещи, которых пакет **не добавляет** —
+их приносит сам Yii. Обе настраиваются в вашем конфиге:
+
+| Лишнее в логе | Откуда | Как убрать |
+|---|---|---|
+| `$_GET = []`, `$_POST`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` — по умолчанию все шесть переменных | `'logVars' => []` в target |
+| `in .../Logger.php:103`, `in .../Blocker.php:112` | `traceLevel` компонента `log` (в шаблоне advanced — `YII_DEBUG ? 3 : 0`) | `'traceLevel' => 0` |
+
+Итоговая конфигурация «только строка о блокировке»:
+
+```php
+'components' => [
+    'log' => [
+        'traceLevel' => 0,                   // ← убирает строки "in .../файл.php:NN"
+        'targets' => [
+            [
+                'class'      => 'yii\log\FileTarget',
+                'levels'     => ['info', 'error'],
+                'categories' => ['webguard'],  // ← только события WebGuard
+                'logFile'    => '@runtime/logs/webguard.log',
+                'logVars'    => [],            // ← убирает дамп $_GET/$_COOKIE/...
+            ],
+        ],
+    ],
+],
+```
+
+Результат — ровно одна строка на событие:
+
+```
+2026-12-10 13:09:17 [48.102.3.40][-][-][info][webguard] GEOBLOCK_DE: Blocked
+```
+
+Проверить действующие настройки:
+
+```bash
+php yii webguard/doctor     # раздел 5 покажет targets и их logVars/traceLevel
+```
+
+⚠️ **`logVars` — глобальная настройка.** Дамп суперглобальных переменных
+добавляется **одной отдельной записью** с категорией `application` на каждый
+пакет сообщений, поэтому в логе он выглядит как «мусор после полезной строки».
+Если он нужен для отладки других частей приложения — задайте `'logVars' => []`
+именно у target'а с `'categories' => ['webguard']`, а не у всех.
+
+⚠️ **Дамп содержит секреты.** В `$_COOKIE` и `$_SESSION` попадают идентификаторы
+сессий, CSRF-токены и пользовательские данные. Для лога, который читают
+несколько человек, `'logVars' => []` — ещё и вопрос безопасности.
+
+⚠️ **`categories` отсекает всё остальное.** С `'categories' => ['webguard']`
+в этот файл не попадут ошибки приложения и самого пакета (`Yii::error` в
+`Logger::event`). Если они нужны, используйте отдельный target:
+
+```php
+[
+    'class'      => 'yii\log\FileTarget',
+    'levels'     => ['error', 'warning'],
+    'categories' => ['webguard', 'application'],
+    'logFile'    => '@runtime/logs/webguard-errors.log',
+    'logVars'    => [],
+    'except'     => ['yii\db\*'],
 ],
 ```
 

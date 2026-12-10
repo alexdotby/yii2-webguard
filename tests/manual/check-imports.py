@@ -12,11 +12,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
+# Скачанный yii2 (tests/manual/vendor-yii2, см. fetch-yii2.py) — чужой код:
+# в .gitignore, в поставку не входит. Без исключения он попадает в short_to_fqns
+# и даёт ложные срабатывания на РЕАЛЬНЫЙ код пакета (например, упоминание
+# User::can() в тексте сообщения начинало «разрешаться» классом yii\web\User
+# из скачанного фреймворка).
+SKIP_PARTS = {"vendor-yii2"}
+
+
+def is_own(path):
+    return not any(part in SKIP_PARTS for part in path.relative_to(ROOT).parts)
+
+
 # 1. Собираем FQN всех объявленных классов проекта.
 declared = {}          # FQN -> path
 short_to_fqns = {}     # ShortName -> [FQN, ...]
 
-for path in list(SRC.rglob("*.php")) + list((ROOT / "tests").rglob("*.php")):
+own_php = [p for p in list(SRC.rglob("*.php")) + list((ROOT / "tests").rglob("*.php")) if is_own(p)]
+
+for path in own_php:
     text = path.read_text(encoding="utf-8", errors="ignore")
     ns = re.search(r"^namespace\s+([^;]+);", text, re.M)
     ns = ns.group(1).strip() if ns else ""
