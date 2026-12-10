@@ -57,15 +57,17 @@ class WhitelistGuard extends BaseGuard
      * и пропускает запрос даже при включённой URL-блокировке чёрного списка.
      *
      * @param RequestContext $ctx
+     * @param bool           $dryRun true — только определить результат, не
+     *                               записывая событие в журнал
      * @return bool
      */
-    public function bypassCookieAllowed(RequestContext $ctx)
+    public function bypassCookieAllowed(RequestContext $ctx, $dryRun = false)
     {
         if (!$ctx->hasBypassCookie()) {
             return false;
         }
 
-        $this->logPass('COOKIE', '_bypass');
+        $this->logPass('COOKIE', '_bypass', $dryRun);
 
         return true;
     }
@@ -74,11 +76,17 @@ class WhitelistGuard extends BaseGuard
      * Все правила белого списка по порядку плагина: UTM → IP → Referrer → URL.
      *
      * @param RequestContext $ctx
+     * @param bool           $dryRun true — режим «только показать, что было бы»:
+     *                               кука _bypass НЕ ставится и события в журнал
+     *                               НЕ пишутся. Нужен dry-run'у, который обязан
+     *                               быть безопасным наблюдателем: иначе он сам
+     *                               меняет реальное поведение (выставляет куку
+     *                               обхода, которая переживёт выключение dryRun).
      * @return bool true — запрос пропущен по одному из правил
      */
-    public function check(RequestContext $ctx)
+    public function check(RequestContext $ctx, $dryRun = false)
     {
-        if ($this->bypassCookieAllowed($ctx)) {
+        if ($this->bypassCookieAllowed($ctx, $dryRun)) {
             return true;
         }
 
@@ -86,26 +94,26 @@ class WhitelistGuard extends BaseGuard
             return false;
         }
 
-        if ($this->settings->bool('wl_utm_enabled', true) && $this->checkUtm($ctx)) {
-            $this->logPass('UTM', $ctx->param('utm_source') !== '' ? $ctx->param('utm_source') : 'click_id');
+        if ($this->settings->bool('wl_utm_enabled', true) && $this->checkUtm($ctx, $dryRun)) {
+            $this->logPass('UTM', $ctx->param('utm_source') !== '' ? $ctx->param('utm_source') : 'click_id', $dryRun);
 
             return true;
         }
 
         if ($this->settings->bool('wl_ip_enabled') && $this->checkIp($ctx)) {
-            $this->logPass('IP', $ctx->getIp());
+            $this->logPass('IP', $ctx->getIp(), $dryRun);
 
             return true;
         }
 
-        if ($this->settings->bool('wl_ref_enabled') && $this->checkReferrer($ctx)) {
-            $this->logPass('REF', $ctx->getReferrer());
+        if ($this->settings->bool('wl_ref_enabled') && $this->checkReferrer($ctx, $dryRun)) {
+            $this->logPass('REF', $ctx->getReferrer(), $dryRun);
 
             return true;
         }
 
         if ($this->settings->bool('wl_url_enabled') && $this->matchesUrl($ctx)) {
-            $this->logPass('URL', $ctx->getRequestUri());
+            $this->logPass('URL', $ctx->getRequestUri(), $dryRun);
 
             return true;
         }
@@ -124,15 +132,16 @@ class WhitelistGuard extends BaseGuard
      * только utm_source из списка wl_utm_sources ('*' — любой).
      *
      * @param RequestContext $ctx
+     * @param bool           $dryRun true — не ставить куку _bypass
      * @return bool
      */
-    public function checkUtm(RequestContext $ctx)
+    public function checkUtm(RequestContext $ctx, $dryRun = false)
     {
         $mode = $this->settings->string('wl_utm_mode', 'any');
 
         if ($mode === 'any') {
             if ($this->hasAnyUtmParam($ctx) || $this->hasAnyClickId($ctx)) {
-                $this->setBypassCookie();
+                $this->setBypassCookie($dryRun);
 
                 return true;
             }
@@ -152,7 +161,7 @@ class WhitelistGuard extends BaseGuard
         }
 
         if (in_array('*', $sources, true)) {
-            $this->setBypassCookie();
+            $this->setBypassCookie($dryRun);
 
             return true;
         }
@@ -165,7 +174,7 @@ class WhitelistGuard extends BaseGuard
                 : strcasecmp($utmSource, $allowed) === 0;
 
             if ($match) {
-                $this->setBypassCookie();
+                $this->setBypassCookie($dryRun);
 
                 return true;
             }
@@ -239,9 +248,10 @@ class WhitelistGuard extends BaseGuard
      * Пропускает посетителей с доверенных доменов (ставит куку _bypass).
      *
      * @param RequestContext $ctx
+     * @param bool           $dryRun true — не ставить куку _bypass
      * @return bool
      */
-    public function checkReferrer(RequestContext $ctx)
+    public function checkReferrer(RequestContext $ctx, $dryRun = false)
     {
         $host = DomainMatcher::hostFromUrl($ctx->getReferrer());
         if ($host === '') {
@@ -254,7 +264,7 @@ class WhitelistGuard extends BaseGuard
         }
 
         if (DomainMatcher::matchAny($host, $patterns)) {
-            $this->setBypassCookie();
+            $this->setBypassCookie($dryRun);
 
             return true;
         }
@@ -295,10 +305,17 @@ class WhitelistGuard extends BaseGuard
     /**
      * Ставит куку _bypass (делегирует в сервис — вместо статического Utils).
      *
+     * @param bool $dryRun true — ничего не делать: dry-run не должен оставлять
+     *                     побочных эффектов, иначе выставленная им кука обхода
+     *                     продолжит действовать после выключения dryRun.
      * @return void
      */
-    protected function setBypassCookie()
+    protected function setBypassCookie($dryRun = false)
     {
+        if ($dryRun) {
+            return;
+        }
+
         $this->bypassCookie->set();
     }
 
@@ -307,10 +324,15 @@ class WhitelistGuard extends BaseGuard
      *
      * @param string $rule
      * @param string $detail
+     * @param bool   $dryRun true — не писать событие в журнал
      * @return void
      */
-    protected function logPass($rule, $detail = '')
+    protected function logPass($rule, $detail = '', $dryRun = false)
     {
+        if ($dryRun) {
+            return;
+        }
+
         if (!$this->settings->bool('whitelist_log', true)) {
             return;
         }

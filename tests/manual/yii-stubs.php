@@ -21,6 +21,15 @@ namespace yii\base {
     class InvalidConfigException extends \Exception
     {
     }
+
+    /**
+     * Реализуется компонентом Webguard (bootstrap приложения).
+     * Нужен, чтобы класс Webguard вообще загружался в тестах.
+     */
+    interface BootstrapInterface
+    {
+        public function bootstrap($app);
+    }
 }
 
 namespace yii\caching {

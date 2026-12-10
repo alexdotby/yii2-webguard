@@ -183,6 +183,8 @@ php tests/manual/probe-doctor-binding.php  # 6 проверок раздела 7
 php tests/manual/probe-live-case.php  # пути боевой конфигурации (Plesk)
 php tests/manual/probe-master-switches.php  # 3 главных выключателя разделов
 php tests/manual/probe-config-coherence.php # связность переменных при любых флагах
+php tests/manual/probe-dryrun.php     # что делает и чего НЕ делает dryRun
+php tests/manual/probe-doctor-dryrun.php # предупреждение dryRun + nginx в doctor
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -228,7 +230,18 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   выключателей и проверяет, что каждая упомянутая переменная `$webguard_*`
   где-то определена (`map` / `geo` / `set`). Иначе nginx не стартует с
   `unknown "webguard_..." variable` — особенно когда `map` гео-блокировки
-  больше не генерируется.
+  больше не генерируется;
+* `probe-dryrun.php` проверяет границы режима dryRun, вызывая НАСТОЯЩИЕ
+  методы (`Webguard::dryRunPass`, `WhitelistGuard::check`) через рефлексию,
+  а не их копии: копия проверяла бы сама себя. Покрыто: dryRun не управляет
+  генерацией nginx; nginx отдаёт страницу блокировки без `proxy_pass`, то
+  есть без запуска PHP (поэтому в журнале БД таких блокировок нет); dryRunPass
+  не теряет причину `BLACKLIST_URL`, когда белый список пропустил бы запрос;
+  dry-run не ставит куку `_bypass` и не пишет `WHITELIST_*`; обычный режим
+  при этом не сломан;
+* `probe-doctor-dryrun.php` — предупреждение в doctor о сочетании
+  `dryRun = true` и `geoblock_sync_server = true`, включая отсутствие ложных
+  срабатываний и работу без объявленного компонента.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

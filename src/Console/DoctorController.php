@@ -349,6 +349,12 @@ class DoctorController extends Controller
 
         $this->line($enabled, 'geoblock_sync_server = ' . var_export($enabled, true));
 
+        // Сочетание «dryRun + синхронизация nginx» — ловушка: dryRun управляет
+        // ТОЛЬКО PHP-конвейером, а nginx блокирует сам, отдавая статическую
+        // страницу в обход PHP. Такие запросы не доходят до PHP, поэтому в
+        // журнале БД их нет (пишутся только в файл nginx).
+        $this->printDryRunSyncWarning($settings, $enabled, $problems);
+
         if (!$enabled) {
             $this->stdout(
                 "     Именно поэтому sync-nginx отвечает «Синхронизация выключена».\n"
@@ -424,6 +430,71 @@ class DoctorController extends Controller
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
             Console::FG_GREY
         );
+    }
+
+    /**
+     * Предупреждает о сочетании dryRun и включённой синхронизации с nginx.
+     *
+     * Это разные механизмы, и вместе они дают неожиданную картину:
+     *
+     *   - `Webguard::$dryRun` — флаг ТОЛЬКО PHP-конвейера: запрос не
+     *     прерывается, вместо блокировки пишется событие DRYRUN_BLOCK;
+     *   - сгенерированный конфиг nginx блокирует сам — `rewrite` на статическую
+     *     HTML-страницу, вообще без обращения к PHP.
+     *
+     * Поэтому при включённой синхронизации посетитель увидит страницу
+     * блокировки, хотя стоит `dryRun => true`, а в журнале БД этой блокировки
+     * не будет (её пишет только nginx, в свой файл из
+     * `geoblock_sync_log_path`). Ровно на это и жалуются как на «dryRun не
+     * работает и лог пустой».
+     *
+     * @param Settings  $settings
+     * @param bool      $syncEnabled
+     * @param string[]  $problems
+     * @return void
+     */
+    protected function printDryRunSyncWarning(Settings $settings, $syncEnabled, array &$problems)
+    {
+        if (!$syncEnabled) {
+            return; // синхронизация выключена — конфликта нет
+        }
+
+        // Компонент может быть не объявлен (например, в консольном конфиге) —
+        // тогда судить о dryRun нечем.
+        $component = null;
+        try {
+            $component = Yii::$app->get('webguard', false);
+        } catch (\Exception $e) {
+            $component = null;
+        }
+
+        if ($component === null || !property_exists($component, 'dryRun')) {
+            return;
+        }
+
+        if (!$component->dryRun) {
+            return;
+        }
+
+        $logPath = (string) $settings->string('geoblock_sync_log_path', '');
+
+        $this->stdout(
+            "     !!! ВНИМАНИЕ: dryRun = true ВМЕСТЕ с geoblock_sync_server = true.\n"
+            . "     dryRun управляет ТОЛЬКО PHP: он не прерывает запросы и пишет\n"
+            . "     событие DRYRUN_BLOCK. Но nginx блокирует сам — rewrite на\n"
+            . "     статическую страницу, минуя PHP.\n"
+            . "     Итог: посетители увидят страницу блокировки, а в журнале БД\n"
+            . "     этих блокировок НЕ будет (nginx пишет их только в файл"
+            . ($logPath !== '' ? " " . $logPath : '') . ").\n"
+            . "     Для чистого dry-run: geoblock_sync_server = 0.\n",
+            Console::FG_RED
+        );
+
+        $problems[] = 'dryRun = true включён одновременно с geoblock_sync_server = true. '
+            . 'Сгенерированный конфиг nginx блокирует запросы сам, до PHP, поэтому '
+            . 'dryRun их не увидит, а в журнале БД блокировок не будет (только файл '
+            . ($logPath !== '' ? $logPath : 'geoblock_sync_log_path') . '). '
+            . 'На время dry-run выключите geoblock_sync_server.';
     }
 
     /**

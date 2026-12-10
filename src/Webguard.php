@@ -60,9 +60,25 @@ class Webguard extends Component implements BootstrapInterface
     public $enabled = true;
 
     /**
-     * @var bool Режим «только логирование»: проверки выполняются, события
-     *           пишутся в журнал, но запрос не прерывается. Рекомендуемый
-     *           первый шаг выкатки.
+     * @var bool Режим «только наблюдение»: проверки выполняются, а то, что
+     *           привело бы к блокировке, пишется в журнал событием
+     *           DRYRUN_BLOCK. Запрос при этом НЕ прерывается, кука _bypass
+     *           НЕ ставится, события WHITELIST_* не пишутся.
+     *           Рекомендуемый первый шаг выкатки.
+     *
+     * ⚠️ ВАЖНО: это флаг ТОЛЬКО PHP-конвейера запроса. Он НЕ управляет nginx.
+     * Если включён `geoblock_sync_server`, то сгенерированные конфиги nginx
+     * блокируют запросы самостоятельно — на уровне rewrite на статическую
+     * страницу, вообще не доходя до PHP. Такие блокировки:
+     *   - НЕ попадают в журнал БД (запрос не доживает до PHP);
+     *   - пишутся только в файл `geoblock_sync_log_path` средствами nginx;
+     *   - в журнале не дают события DRYRUN_BLOCK.
+     * Поэтому на время dry-run синхронизацию с nginx держите выключенной
+     * (geoblock_sync_server = 0); `webguard/doctor` предупредит о сочетании.
+     *
+     * Событие DRYRUN_BLOCK пишется ТОЛЬКО когда сработало бы какое-то правило.
+     * Если все правила выключены (тоже типовой первый шаг), журнал останется
+     * пустым — это ожидаемо, а не признак поломки.
      */
     public $dryRun = false;
 
@@ -461,6 +477,19 @@ class Webguard extends Component implements BootstrapInterface
      * Прогон проверок в режиме dry-run: фиксирует то, что привело бы к блокировке,
      * не прерывая запрос. Тяжёлые DNS/WHOIS-проверки не выполняются.
      *
+     * ВАЖНО: это НАБЛЮДАТЕЛЬ. Он обязан повторять приоритеты реального
+     * конвейера и не оставлять следов:
+     *
+     *   - белый список проверяется с $dryRun = true, поэтому кука _bypass НЕ
+     *     ставится и события WHITELIST_* НЕ пишутся. Иначе dry-run сам менял бы
+     *     поведение: выставленная им кука обхода пережила бы выключение dryRun;
+     *   - проверки прекращаются там же, где их прервал бы реальный конвейер.
+     *     URL-чёрный список идёт ДО белого списка, поэтому найденная причина
+     *     BLACKLIST_URL не должна теряться из-за того, что белый список
+     *     пропустил бы запрос (раньше был ранний return — событие не писалось);
+     *   - botdetect (шаг 7) не проверяется: он ходит в DNS/WHOIS, а dry-run не
+     *     должен создавать нагрузку. Это осознанное ограничение.
+     *
      * @param RequestContext $ctx
      * @param Settings       $settings
      * @param Logger         $logger
@@ -477,6 +506,7 @@ class Webguard extends Component implements BootstrapInterface
     ) {
         $reasons = [];
 
+        // --- 3. URL-чёрный список (приоритетнее белого списка) ----------
         $urlWhitelisted = $settings->bool('wl_url_enabled') && $whitelist->matchesUrl($ctx);
 
         if (!$urlWhitelisted
@@ -487,28 +517,39 @@ class Webguard extends Component implements BootstrapInterface
             $reasons[] = 'BLACKLIST_URL';
         }
 
-        if ($whitelist->check($ctx)) {
-            return; // белый список пропустил бы запрос
-        }
+        // Реальный конвейер при сработавшем URL-чёрном списке прерывается
+        // здесь, до белого списка. Если причина уже есть — дальше не идём,
+        // но и не теряем её.
+        if ($reasons === []) {
+            // --- 4. Белый список: если пропустил бы, блокировки нет -----
+            if ($whitelist->check($ctx, true)) {
+                return;
+            }
 
-        if ($settings->bool('blacklist_enabled') && $settings->bool('bl_ip_enabled') && $blacklist->matchesIp($ctx)) {
-            $reasons[] = 'BLACKLIST_IP';
-        }
+            // --- 5. IP-чёрный список (жёстко, без капчи) ---------------
+            if ($settings->bool('blacklist_enabled')
+                && $settings->bool('bl_ip_enabled')
+                && $blacklist->matchesIp($ctx)
+            ) {
+                $reasons[] = 'BLACKLIST_IP';
+            }
 
-        if ($settings->bool('geoblock_enabled')) {
-            if ($ctx->getCountry() === '') {
-                if ($settings->string('geoblock_missing_action', 'allow') === 'deny') {
-                    $reasons[] = 'GEOBLOCK_MISSING';
-                }
-            } else {
-                $countries = RequestContext::countries($settings->string('geoblock_countries', ''));
-                $inList    = in_array($ctx->getCountry(), $countries, true);
-                $mode      = $settings->string('geoblock_mode', 'blacklist');
+            // --- 6. Гео-блокировка -------------------------------------
+            if ($settings->bool('geoblock_enabled')) {
+                if ($ctx->getCountry() === '') {
+                    if ($settings->string('geoblock_missing_action', 'allow') === 'deny') {
+                        $reasons[] = 'GEOBLOCK_MISSING';
+                    }
+                } else {
+                    $countries = RequestContext::countries($settings->string('geoblock_countries', ''));
+                    $inList    = in_array($ctx->getCountry(), $countries, true);
+                    $mode      = $settings->string('geoblock_mode', 'blacklist');
 
-                if (($mode === 'blacklist' && $inList)
-                    || ($mode === 'whitelist' && $countries !== [] && !$inList)
-                ) {
-                    $reasons[] = 'GEOBLOCK_' . $ctx->getCountry();
+                    if (($mode === 'blacklist' && $inList)
+                        || ($mode === 'whitelist' && $countries !== [] && !$inList)
+                    ) {
+                        $reasons[] = 'GEOBLOCK_' . $ctx->getCountry();
+                    }
                 }
             }
         }
