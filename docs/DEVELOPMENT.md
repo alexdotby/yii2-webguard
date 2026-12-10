@@ -187,6 +187,7 @@ php tests/manual/probe-dryrun.php     # что делает и чего НЕ д�
 php tests/manual/probe-doctor-dryrun.php # предупреждение dryRun + nginx в doctor
 php tests/manual/probe-dryrun-geo.php # dryRun + гео: пустая страна и причины
 php tests/manual/probe-context-country.php # чтение кода страны из $_SERVER
+php tests/manual/probe-usersconfig.php # разбор боевого params-local.php владельца
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -253,7 +254,15 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
 * `probe-dryrun-geo.php` — гео-правило в dry-run: пустая страна даёт
   `DRYRUN_NO_COUNTRY`, `missing_action = deny` — `DRYRUN_BLOCK`, определённая
   страна из чёрного списка — тоже `DRYRUN_BLOCK`, и ни один из случаев не
-  блокирует запрос.
+  блокирует запрос;
+* `probe-usersconfig.php` — боевые параметры владельца (`geoblock_preset =
+  cis_border`, `geoblock_header_key = HTTP_X_GEO_COUNTRY`, лог внутри
+  `frontend/web/docs`). Проба зафиксировала, что `geoblock_sync_log_path`
+  используют только `DoctorController`, `SettingsForm`, view, генератор nginx
+  и docblock — PHP в этот файл не пишет. Здесь же проверяется, что ключ
+  `webroot` НЕ подменяет документ-рут: иначе `doctor` даёт ложное
+  срабатывание на конфиги в `frontend/config/webguard` и одновременно не
+  замечает реально открытый по HTTP лог.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

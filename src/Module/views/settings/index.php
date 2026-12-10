@@ -156,7 +156,7 @@ $this->params['breadcrumbs'][] = $this->title;
             <?= $active->field($form, 'geoblock_sync_bots')->checkbox() ?>
             <?= $active->field($form, 'geoblock_sync_block_page')->checkbox() ?>
             <?= $active->field($form, 'geoblock_sync_log_blocks')->checkbox() ?>
-            <?= $active->field($form, 'geoblock_sync_log_path') ?>
+            <?= $active->field($form, 'geoblock_sync_log_path')->hint('Путь для директивы access_log NGINX. PHP в этот файл не пишет: события PHP идут в журнал webguard_log (раздел «Журнал событий»). Файл создаст сам nginx — каталог должен быть доступен на запись пользователю nginx.') ?>
             <?= $active->field($form, 'geoblock_sync_log_skip_static')->checkbox() ?>
             <?= $active->field($form, 'geoblock_sync_show_hint')->checkbox() ?>
         </div>

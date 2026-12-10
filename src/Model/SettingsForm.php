@@ -319,7 +319,7 @@ class SettingsForm extends Model
             'geoblock_sync_bots' => 'Пропуск ботов в nginx',
             'geoblock_sync_block_page' => 'Страница блокировки в nginx',
             'geoblock_sync_log_blocks' => 'Лог блокировок nginx',
-            'geoblock_sync_log_path' => 'Путь к логу блокировок',
+            'geoblock_sync_log_path' => 'Путь к логу блокировок nginx (access_log; PHP сюда не пишет)',
             'geoblock_sync_log_skip_static' => 'Исключить статику из лога nginx',
             'geoblock_sync_show_hint' => 'Показывать подсказку',
             'geoip_var' => 'Переменная nginx с кодом страны',

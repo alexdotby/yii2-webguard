@@ -66,10 +66,9 @@ namespace {
     }
 
     /**
-     * @param string      $webroot         Значение алиаса @webroot ('' — снять)
-     * @param string|null $configuredWebroot Значение ключа webroot (3-й аргумент)
+     * @param string      $webroot Значение алиаса @webroot ('' — снять)
      */
-    function runCase($title, array $paths, $webroot = null, $configuredWebroot = '')
+    function runCase($title, array $paths, $webroot = null)
     {
         if ($webroot !== null && $webroot !== '') {
             \Yii::$aliases['@webroot'] = $webroot;
@@ -82,7 +81,7 @@ namespace {
 
         $m = new ReflectionMethod($c, 'printWebrootExposure');
         $m->setAccessible(true);
-        $m->invokeArgs($c, [$paths, &$problems, $configuredWebroot]);
+        $m->invokeArgs($c, [$paths, &$problems]);
 
         echo "--- $title ---\n";
         foreach ($c->captured as $l) {
@@ -130,25 +129,53 @@ namespace {
     ], $wr);
     if (count($p) !== 1) { $fails++; echo "FAIL: не поймал путь с обратными слэшами\n\n"; }
 
-    // 5. Веб-корень неизвестен — проверка обязана молчать, а не падать.
+    // 5. Веб-корень неизвестен — проверка обязана сказать об этом, а не
+    //    молча рапортовать «чисто»: в CLI @webroot не задан, и ложное
+    //    «всё хорошо» скрывало бы реально открытые файлы.
     $p = runCase('веб-корень неизвестен', [
         'maps' => 'C:/DSH/test/web/conf/maps.conf',
     ], '');
-    if ($p !== []) { $fails++; echo "FAIL: предупреждение при неизвестном веб-корне\n\n"; }
+    if ($p !== []) { $fails++; echo "FAIL: при неизвестном веб-корне проблем быть не должно\n\n"; }
 
-    // 6. CLI: алиаса @webroot нет, но ключ webroot задан в настройках —
-    //    проверка обязана сработать по нему. Иначе CLI-запуск не проверял бы
-    //    ничего, хотя именно из cron конфиги и попадают в веб-корень.
-    $p = runCase('ключ webroot задан, алиаса нет (CLI)', [
-        'maps' => 'C:/DSH/test/web/frontend/config/webguard-maps.auto.conf',
-    ], '', 'C:/DSH/test/web');
-    if (count($p) !== 1) { $fails++; echo "FAIL: не сработал ключ webroot без алиаса\n\n"; }
+    // 6. КЛЮЧ webroot НЕ должен подменять собой документ-рут.
+    //    Боевая настройка: документ-рут сайта — frontend/web, а ключ webroot
+    //    указывает на frontend/config/webguard (каталог страницы блокировки).
+    //    maps/location лежат в frontend/config/webguard и по HTTP НЕ отдаются,
+    //    поэтому предупреждать о них нельзя — это было ложное срабатывание.
+    $p = runCase('ключ webroot не подменяет документ-рут', [
+        'maps'     => 'C:/DSH/test/web/frontend/config/webguard-maps.auto.conf',
+        'location' => 'C:/DSH/test/web/frontend/config/webguard-blocked.auto.conf',
+    ], ''); // алиас не задан — как в консоли
+    if ($p !== []) {
+        $fails++;
+        echo "FAIL: ложное срабатывание — файлы вне реального документ-рута\n\n";
+    }
 
-    // 7. Ключ webroot пуст, алиас есть — работает алиас (web-запрос).
-    $p = runCase('алиас задан, ключ пуст (web)', [
-        'maps' => 'C:/DSH/test/web/frontend/config/webguard-maps.auto.conf',
-    ], $wr, '');
-    if (count($p) !== 1) { $fails++; echo "FAIL: не сработал алиас при пустом ключе\n\n"; }
+    // 7. Реальный документ-рут всё ещё проверяется по алиасу.
+    $p = runCase('файл в реальном документ-руте (по алиасу)', [
+        'log' => 'C:/DSH/test/web/docs/webguard-block.log',
+    ], $wr);
+    if (count($p) !== 1) { $fails++; echo "FAIL: лог внутри документ-рута не пойман\n\n"; }
+
+    // 8. ГЛАВНОЕ следствие подмены: лог внутри НАСТОЯЩЕГО документ-рута
+    //    (frontend/web/docs) должен ловиться, даже когда ключ webroot
+    //    указывает совсем на другой каталог. Раньше ключ побеждал, и этот
+    //    файл — открытый по HTTP — оставался незамеченным.
+    //    Проверяем через алиас (web-запрос), где документ-рут известен.
+    $p = runCase('лог в frontend/web/docs ловится (ключ webroot иной)', [
+        'maps' => 'C:/DSH/test/web/frontend/config/webguard/webguard-maps.auto.conf',
+        'log'  => 'C:/DSH/test/web/frontend/web/docs/webguard-block.log',
+    ], $wr);
+    $logCaught = false;
+    foreach ($p as $line) {
+        if (strpos($line, 'webguard-block.log') !== false) {
+            $logCaught = true;
+        }
+    }
+    if (!$logCaught) {
+        $fails++;
+        echo "FAIL: открытый по HTTP лог не пойман\n\n";
+    }
 
     echo $fails === 0 ? "ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ\n" : "ПРОВАЛЕНО: $fails\n";
     exit($fails === 0 ? 0 : 1);

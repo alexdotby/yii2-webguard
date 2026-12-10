@@ -414,11 +414,13 @@ class DoctorController extends Controller
         // Типовая причина — geoblock_sync_conf_path указал на frontend/config/.
         // ВАЖНО: 'block html' намеренно исключён — страница блокировки обязана
         // быть доступна по HTTP, иначе nginx не сможет её отдать.
+        // Веб-корень берётся из @webroot; ключ webroot сюда НЕ передаётся —
+        // это «каталог для страницы блокировки», а не документ-рут сайта.
         $this->printWebrootExposure([
             'maps'     => $opts['mapsPath'],
             'location' => $opts['confPath'],
             'log'      => $settings->string('geoblock_sync_log_path', ''),
-        ], $problems, $settings->string('webroot', ''));
+        ], $problems);
 
         // Согласованность URI страницы блокировки с её файлом и наличие
         // привязки root в конфиге. Без этого рассинхрон даёт 404 на странице
@@ -505,32 +507,50 @@ class DoctorController extends Controller
      * потому, что путь по умолчанию — /etc/nginx/..., но его часто меняют
      * на каталог рядом с приложением (например, frontend/config/).
      *
-     * Веб-корень берётся из ДВУХ источников: настроек (ключ webroot) и алиаса
-     * @webroot. Именно так, а не только по алиасу: в консоли @webroot не
-     * определён, поэтому CLI-запуск иначе не проверял бы ничего.
+     * ВАЖНО: веб-корень берётся ТОЛЬКО из алиаса @webroot. Ключ `webroot` для
+     * этого НЕ годится, хотя раньше подставлялся сюда: он означает «каталог
+     * для страницы блокировки» и в боевой настройке указывает на
+     * frontend/config/webguard, тогда как документ-рут сайта — frontend/web.
+     *
+     * Из-за подмены получалось сразу две ошибки:
+     *   - ЛОЖНОЕ срабатывание: maps/location в frontend/config/webguard
+     *     объявлялись доступными по HTTP, хотя nginx отдаёт из этого каталога
+     *     только один URI (`location = /webguard-blocked.html`), и конфиги
+     *     снаружи не читаются;
+     *   - СЛЕПОЕ ПЯТНО: настоящий документ-рут не проверялся вовсе — реальный
+     *     файл вроде frontend/web/docs/webguard-block.log оставался незамеченным.
+     *
+     * В CLI алиас @webroot не определён (его ставит только yii\web\Application),
+     * поэтому проверка честно сообщает, что пропущена, и подсказывает, как её
+     * включить. Молчаливое «всё чисто» здесь было бы ложью.
      *
      * @param array<string, string> $paths
      * @param string[]              $problems
-     * @param string                $configuredWebroot Значение ключа webroot
      * @return void
      */
-    protected function printWebrootExposure(array $paths, array &$problems, $configuredWebroot = '')
+    protected function printWebrootExposure(array $paths, array &$problems)
     {
-        $webroot = (string) $configuredWebroot;
+        $webroot = '';
 
-        if ($webroot === '') {
-            try {
-                $alias = Yii::getAlias('@webroot', false);
-                if (is_string($alias)) {
-                    $webroot = $alias;
-                }
-            } catch (\Exception $e) {
-                $webroot = '';
+        try {
+            $alias = Yii::getAlias('@webroot', false);
+            if (is_string($alias)) {
+                $webroot = $alias;
             }
+        } catch (\Exception $e) {
+            $webroot = '';
         }
 
         if ($webroot === '') {
-            return; // веб-корень неизвестен — судить нечем
+            $this->stdout(
+                "     веб-корень неизвестен (@webroot не задан) — проверка путей\n"
+                . "     на доступность по HTTP пропущена. Чтобы включить её,\n"
+                . "     задайте алиас в конфиге консольного приложения:\n"
+                . "         Yii::setAlias('@webroot', dirname(__DIR__) . '/web');\n",
+                Console::FG_GREY
+            );
+
+            return;
         }
 
         $webroot = rtrim(str_replace('\\', '/', $webroot), '/');
