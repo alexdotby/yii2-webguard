@@ -79,9 +79,25 @@ final class ContextFactory
     /**
      * Код страны из настроенного заголовка.
      *
-     * Настройка geoblock_header_key может быть записана и как имя HTTP-заголовка
-     * (X-Geoip-Country-Code), и в стиле $_SERVER (HTTP_GEOIP_COUNTRY_CODE) —
-     * как это было в Joomla. Оба варианта нормализуются к виду X-Geoip-Country-Code.
+     * Настройка geoblock_header_key может быть записана тремя способами:
+     *   X-Geoip-Country-Code    — имя HTTP-заголовка;
+     *   HTTP_GEOIP_COUNTRY_CODE — в стиле $_SERVER (как в Joomla по умолчанию);
+     *   GEOIP_COUNTRY_CODE      — «голая» переменная fastcgi_param.
+     *
+     * ВАЖНО: коллекция заголовков Yii ($request->headers) заполняется ТОЛЬКО
+     * из $_SERVER-переменных с префиксом HTTP_. Значение, положенное через
+     * `fastcgi_param GEOIP_COUNTRY_CODE $geoip2_data_country_code;` (без
+     * префикса) или выставленное в $_SERVER вручную, в заголовки не попадает —
+     * и раньше страна оставалась пустой, хотя Joomla-оригинал читал
+     * $_SERVER[$countryHeaderKey] напрямую (advanced_webguard.php:226) и
+     * находил её.
+     *
+     * Итог: при пустой стране geoblock_missing_action = allow (значение по
+     * умолчанию) молча пропускает всех, и гео-блокировка не работает —
+     * а в dryRun-журнал не попадает ни одной записи.
+     *
+     * Поэтому сначала штатный путь (заголовки), затем — прямой откат к
+     * $_SERVER, как в Joomla.
      *
      * @param Request  $request
      * @param Settings $settings
@@ -91,7 +107,49 @@ final class ContextFactory
     {
         $headerKey = $settings->string('geoblock_header_key', 'X-Geoip-Country-Code');
 
-        return (string) $request->headers->get(self::normalizeHeaderName($headerKey), '');
+        $country = (string) $request->headers->get(self::normalizeHeaderName($headerKey), '');
+        if ($country !== '') {
+            return $country;
+        }
+
+        return self::serverCountry($headerKey);
+    }
+
+    /**
+     * Код страны напрямую из $_SERVER — как это делал Joomla-плагин.
+     *
+     * Перебираются все разумные написания одного и того же ключа, потому что
+     * администратор задаёт его так, как называет переменную его nginx:
+     *
+     *   HTTP_GEOIP_COUNTRY_CODE  → HTTP_GEOIP_COUNTRY_CODE
+     *   X-Geoip-Country-Code     → HTTP_X_GEOIP_COUNTRY_CODE (и X_GEOIP_COUNTRY_CODE)
+     *   GEOIP_COUNTRY_CODE       → GEOIP_COUNTRY_CODE (и HTTP_GEOIP_COUNTRY_CODE)
+     *
+     * @param string $headerKey
+     * @return string
+     */
+    protected static function serverCountry($headerKey)
+    {
+        $key = trim($headerKey);
+        if ($key === '') {
+            return '';
+        }
+
+        $upper  = strtoupper(str_replace('-', '_', $key));
+        $hasHttpPrefix = strncmp($upper, 'HTTP_', 5) === 0;
+        $bare   = $hasHttpPrefix ? substr($upper, 5) : $upper;
+
+        $candidates = $hasHttpPrefix
+            ? [$upper, $bare]
+            : ['HTTP_' . $bare, $bare];
+
+        foreach ($candidates as $name) {
+            if (isset($_SERVER[$name]) && (string) $_SERVER[$name] !== '') {
+                return (string) $_SERVER[$name];
+            }
+        }
+
+        return '';
     }
 
     /**

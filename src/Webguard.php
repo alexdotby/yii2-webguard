@@ -537,6 +537,17 @@ class Webguard extends Component implements BootstrapInterface
             // --- 6. Гео-блокировка -------------------------------------
             if ($settings->bool('geoblock_enabled')) {
                 if ($ctx->getCountry() === '') {
+                    // Реальный GeoblockGuard пишет GEOBLOCK_MISSING ВСЕГДА при
+                    // пустой стране (GeoblockGuard:74) — блокирует лишь при
+                    // missing_action = deny. В dry-run повторяем это: иначе
+                    // пустой журнал не отличить от «правила не сработали», и
+                    // отсутствующий GeoIP-заголовок остаётся незамеченным.
+                    $logger->event(
+                        'DRYRUN_NO_COUNTRY',
+                        'GeoIP: код страны не определён (проверьте geoblock_header_key '
+                        . 'и заголовок от nginx) — гео-блокировка не сработает'
+                    );
+
                     if ($settings->string('geoblock_missing_action', 'allow') === 'deny') {
                         $reasons[] = 'GEOBLOCK_MISSING';
                     }

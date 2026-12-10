@@ -299,6 +299,40 @@ nginx (карта `map` просто не генерируется). То же �
 доступно напрямую (в обход nginx), гео-блокировка обходится одним
 curl-заголовком.
 
+### Как передать код страны в PHP
+
+`geoblock_header_key` понимает три написания одного и того же:
+
+| Запись в настройке | Что должно быть в `$_SERVER` |
+|---|---|
+| `X-Geoip-Country-Code` | `HTTP_X_GEOIP_COUNTRY_CODE` |
+| `HTTP_GEOIP_COUNTRY_CODE` | `HTTP_GEOIP_COUNTRY_CODE` |
+| `GEOIP_COUNTRY_CODE` | `GEOIP_COUNTRY_CODE` (fastcgi_param) |
+
+Пример для nginx с модулем GeoIP2:
+
+```nginx
+proxy_set_header X-Geoip-Country-Code $geoip2_data_country_code;
+# или, для PHP-FPM:
+fastcgi_param GEOIP_COUNTRY_CODE $geoip2_data_country_code;
+```
+
+ВАЖНО: коллекция заголовков Yii видит **только** `HTTP_*`-переменные.
+Значение, положенное через `fastcgi_param` без префикса (или выставленное в
+`$_SERVER` вручную), читается прямым обращением к `$_SERVER` — как это делал
+Joomla-плагин.
+
+⚠️ **Если код страны не определён, гео-блокировка молча не работает.**
+При `geoblock_missing_action = allow` (значение по умолчанию) посетители
+пропускаются, а в `dryRun` появляется событие `DRYRUN_NO_COUNTRY` — это
+подсказка, что заголовок не доходит до PHP. Проверить, что видит приложение:
+
+```bash
+php yii webguard/doctor     # раздел 4: действующие настройки
+```
+
+Проверка передачи заголовка есть в `tests/manual/probe-context-country.php`.
+
 ---
 
 ## 4. nginx

@@ -185,6 +185,8 @@ php tests/manual/probe-master-switches.php  # 3 главных выключат�
 php tests/manual/probe-config-coherence.php # связность переменных при любых флагах
 php tests/manual/probe-dryrun.php     # что делает и чего НЕ делает dryRun
 php tests/manual/probe-doctor-dryrun.php # предупреждение dryRun + nginx в doctor
+php tests/manual/probe-dryrun-geo.php # dryRun + гео: пустая страна и причины
+php tests/manual/probe-context-country.php # чтение кода страны из $_SERVER
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -241,7 +243,17 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   при этом не сломан;
 * `probe-doctor-dryrun.php` — предупреждение в doctor о сочетании
   `dryRun = true` и `geoblock_sync_server = true`, включая отсутствие ложных
-  срабатываний и работу без объявленного компонента.
+  срабатываний и работу без объявленного компонента;
+* `probe-context-country.php` — чтение кода страны. Коллекция заголовков Yii
+  видит ТОЛЬКО `$_SERVER`-переменные с префиксом `HTTP_`, поэтому значение из
+  `fastcgi_param GEOIP_COUNTRY_CODE` (без префикса) до неё не доходит.
+  Проба фиксирует все три написания ключа и служит защитой от повторной
+  регрессии: Joomla-оригинал читал `$_SERVER` напрямую, и это поведение
+  обязано сохраниться;
+* `probe-dryrun-geo.php` — гео-правило в dry-run: пустая страна даёт
+  `DRYRUN_NO_COUNTRY`, `missing_action = deny` — `DRYRUN_BLOCK`, определённая
+  страна из чёрного списка — тоже `DRYRUN_BLOCK`, и ни один из случаев не
+  блокирует запрос.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`
