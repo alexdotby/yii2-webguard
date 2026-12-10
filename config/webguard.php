@@ -68,6 +68,7 @@ duplexweb-google:googlebot.com,google.com
 embedly:embed.ly
 exabot:exalead.com
 feedfetcher-google:googlebot.com,google.com
+ips/1.0:microsoft.com
 google-inspectiontool:googlebot.com,google.com
 google-read-aloud:googlebot.com,google.com
 googlebot:googlebot.com,google.com
@@ -85,6 +86,7 @@ meta-webindexer:meta.com,facebook.com,fb.com
 microsoftpreview:search.msn.com,bing.com
 mojeekbot:mojeek.com
 oai-searchbot:openai.com
+openai:microsoft.com
 perplexitybot:perplexity.ai
 petalbot:petalsearch.com,huawei.com
 pinterestbot:pinterest.com
