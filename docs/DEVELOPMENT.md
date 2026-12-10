@@ -199,6 +199,7 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
 ```bash
 python tests/manual/fetch-yii2.py     # однократно: кладёт yii2 в tests/manual/vendor-yii2/
 php tests/manual/probe-log-output.php # logVars/traceLevel/categories на реальном Target
+php tests/manual/probe-bypass-cookie.php # подпись куки _bypass (encodeValue)
 ```
 
 Почему отдельный скрипт: проверяется поведение `yii\log\Target`
@@ -277,7 +278,16 @@ Python, потому что Windows-curl в этой среде падает с
   и docblock — PHP в этот файл не пишет. Здесь же проверяется, что ключ
   `webroot` НЕ подменяет документ-рут: иначе `doctor` даёт ложное
   срабатывание на конфиги в `frontend/config/webguard` и одновременно не
-  замечает реально открытый по HTTP лог.
+  замечает реально открытый по HTTP лог;
+* `probe-bypass-cookie.php` — подпись куки `_bypass`. Вызывает НАСТОЯЩИЕ
+  `BypassCookie::encodeValue()` и `buildSetCookieHeader()` через рефлексию, а
+  результат читает настоящим `Security::validateData()` — то есть повторяет
+  `Request::loadCookies()`. Покрыто: ручная ветка (yii < 2.0.21) даёт значение,
+  которое Yii больше не отбрасывает; `Max-Age` выводится и при `ttl = 0`;
+  при `enableCookieValidation = false` значение остаётся простым `'1'`.
+  Проба появилась после реального дефекта: кука терялась при каждом чтении, и
+  посетитель после `CAPTCHA_OK` снова получал блокировку. Ветка для новых yii
+  это скрывала, поэтому нужен тест именно на ручную ветку.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

@@ -97,7 +97,67 @@ class BypassCookie extends Component
         }
 
         // yii2 < 2.0.21: SameSite в Cookie отсутствует, формируем заголовок сами.
-        Yii::$app->getResponse()->headers->add('Set-Cookie', $this->buildSetCookieHeader($secure));
+        Yii::$app->getResponse()->headers->add(
+            'Set-Cookie',
+            $this->buildSetCookieHeader($this->encodeValue(), $secure)
+        );
+    }
+
+    /**
+     * Значение куки, пригодное для чтения штатным Request::loadCookies().
+     *
+     * КРИТИЧНО. Response::sendCookies() при enableCookieValidation (значение по
+     * умолчанию) не отправляет значение как есть — он подписывает его:
+     *
+     *     Yii::$app->getSecurity()->hashData(serialize([$name, $value]), $key)
+     *
+     * При чтении Request::loadCookies() проверяет подпись через validateData()
+     * и, если она не сходится, МОЛЧА пропускает куку (continue) — в $_COOKIE
+     * она есть, а CookieCollection её не содержит.
+     *
+     * Ветка с Cookie-объектом получает подпись «бесплатно» от Yii. Ручная ветка
+     * обходила Response::sendCookies() и клала голое '1', из-за чего такая кука
+     * отбрасывалась при КАЖДОМ чтении: CAPTCHA_OK в журнале есть, Set-Cookie
+     * браузер получает, но следующий запрос снова блокируется, а события
+     * WHITELIST_COOKIE не появляется. Теперь подпись повторяется явно — теми же
+     * функциями, что использует сам Yii.
+     *
+     * Значение urlencode()-ится, потому что сериализованные данные содержат
+     * ';', '"' и ':' — в сыром виде они ломают заголовок Set-Cookie.
+     * setcookie() в штатной ветке делает это сам; здесь мы пишем заголовок
+     * вручную и обязаны сделать это тоже. PHP декодирует значение при разборе
+     * Cookie-заголовка, поэтому validateData() получает исходные байты.
+     *
+     * @return string
+     */
+    protected function encodeValue()
+    {
+        $request = Yii::$app->getRequest();
+
+        // Проверяем ровно то, от чего зависит чтение куки: будет ли Yii её
+        // валидировать. Конкретный класс намеренно не проверяется — важно
+        // поведение (enableCookieValidation), а не тип объекта: в консольном
+        // приложении этих свойств нет, и тогда значение уходит как есть.
+        if (!is_object($request)
+            || !property_exists($request, 'enableCookieValidation')
+            || !$request->enableCookieValidation
+        ) {
+            return '1';
+        }
+
+        $key = property_exists($request, 'cookieValidationKey')
+            ? (string) $request->cookieValidationKey
+            : '';
+
+        if ($key === '') {
+            // Yii в этом случае бросит InvalidConfigException при отправке
+            // ответа — здесь лишь не даём хешировать пустым ключом.
+            return '1';
+        }
+
+        return urlencode(
+            Yii::$app->getSecurity()->hashData(serialize([$this->name, '1']), $key)
+        );
     }
 
     /**
@@ -113,22 +173,26 @@ class BypassCookie extends Component
     /**
      * Заголовок Set-Cookie для версий Yii без поддержки SameSite.
      *
-     * Повторяет формат из AdvancedWebGuardUtils::setBypassCookie().
+     * Повторяет формат из AdvancedWebGuardUtils::setBypassCookie(): Max-Age
+     * выводится ВСЕГДА, в том числе при ttl = 0. Это и поведение Joomla-версии
+     * ('; Max-Age=' . $ttl без условий), и то, что даёт ветка с Cookie-объектом
+     * (expire = time() + 0 → немедленное истечение). Раньше при ttl = 0
+     * атрибут опускался, и кука превращалась в СЕССИОННУЮ — то есть две ветки
+     * одного метода вели себя по-разному для одного значения настройки.
      *
-     * @param bool $secure
+     * @param string $value  Значение (результат encodeValue())
+     * @param bool   $secure
      * @return string
      */
-    protected function buildSetCookieHeader($secure)
+    protected function buildSetCookieHeader($value, $secure)
     {
-        $header = $this->name . '=1; Path=' . $this->path;
+        $header = $this->name . '=' . $value . '; Path=' . $this->path;
 
         if ($this->httpOnly) {
             $header .= '; HttpOnly';
         }
 
-        if ($this->ttl > 0) {
-            $header .= '; Max-Age=' . $this->ttl;
-        }
+        $header .= '; Max-Age=' . max(0, (int) $this->ttl);
 
         if ($secure) {
             $header .= '; Secure';
