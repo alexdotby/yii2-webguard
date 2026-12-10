@@ -297,8 +297,20 @@ $_SESSION = [ 'itemsCounter' => 168 ]
 
 | Лишнее | Откуда | Как убрать |
 |---|---|---|
-| Дамп `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` (по умолчанию все шесть) | `'logVars' => []` |
-| Строки `in .../файл.php:NN` | `traceLevel` компонента `log` | `'traceLevel' => 0` |
+| Дамп `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` (по умолчанию все шесть) | `'logVars' => []` **в target** |
+| Строки `in .../файл.php:NN` | `traceLevel` **компонента `log`** | `'traceLevel' => 0` **в компоненте log** |
+
+⚠️ **Главная ловушка: `traceLevel` и `logVars` задаются в разных местах.**
+
+* `logVars` — свойство **target**'а (`yii\log\FileTarget`);
+* `traceLevel` — свойство **компонента `log`** (точнее, `yii\log\Logger`,
+  доступного через `Yii::$app->log`). У `yii\log\Target` такого свойства
+  **нет вовсе**.
+
+Если положить `traceLevel` внутрь target, Yii бросит
+`yii\base\UnknownPropertyException: Setting unknown property:
+yii\log\FileTarget::traceLevel`, и трассировка останется — ровно тот симптом,
+когда «убрал, а она не убралась».
 
 Механика: `Target::getContextMessage()` делает
 `ArrayHelper::filter($GLOBALS, $this->logVars)` и добавляет результат **одной
@@ -311,19 +323,25 @@ $_SESSION = [ 'itemsCounter' => 168 ]
 ```php
 'components' => [
     'log' => [
-        'traceLevel' => 0,                   // убирает "in .../файл.php:NN"
+        'traceLevel' => 0,                   // ← уровень КОМПОНЕНТА log
         'targets' => [
             [
                 'class'      => 'yii\log\FileTarget',
                 'levels'     => ['info', 'error'],
                 'categories' => ['webguard'],  // только события WebGuard
                 'logFile'    => '@runtime/logs/webguard.log',
-                'logVars'    => [],            // убирает дамп суперглобальных
+                'logVars'    => [],            // ← уровень TARGET'а
             ],
         ],
     ],
 ],
 ```
+
+⚠️ **`traceLevel` действует на все таргеты сразу.** Трассировка пишется в само
+сообщение при `Logger::log()`, до фильтрации, поэтому убрать её у одного
+target'а нельзя: либо `traceLevel => 0` глобально, либо свой класс target'а с
+переопределённым `formatMessage()`. Это воспроизведено в
+`probe-log-output.php`, секция 6.
 
 Результат:
 

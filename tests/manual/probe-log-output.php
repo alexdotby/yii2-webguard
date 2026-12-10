@@ -40,6 +40,11 @@ namespace {
     require $fw . '/base/Configurable.php';
     require $fw . '/base/BaseObject.php';
     require $fw . '/base/Component.php';
+    // Нужны, чтобы поймать установку несуществующего свойства в конфиге
+    // (например, traceLevel внутри target) как UnknownPropertyException.
+    require $fw . '/base/Exception.php';
+    require $fw . '/base/UnknownPropertyException.php';
+    require $fw . '/base/InvalidCallException.php';
     require $fw . '/helpers/BaseArrayHelper.php';
     require $fw . '/helpers/ArrayHelper.php';
     require $fw . '/helpers/BaseStringHelper.php';
@@ -99,6 +104,25 @@ namespace {
     $fails = 0;
 
     /**
+     * Пишет сообщение через обёртку.
+     *
+     * НАСТОЯЩАЯ причина, почему обёртка нужна: Logger::log() делает
+     * `array_pop(debug_backtrace())` — отбрасывает последний кадр («это
+     * скрипт входа, он бесполезен»). Если звать log() прямо из скрипта, кадр
+     * ровно один и его отбрасывают: трассировка получится пустой, и проба
+     * ложно решит, что traceLevel не работает. В приложении кадров всегда
+     * много (entry script → Application::handleRequest → ... → guard → event),
+     * поэтому там трассировка есть. Обёртка воспроизводит это.
+     *
+     * @param Logger $logger
+     * @return void
+     */
+    function emit(Logger $logger)
+    {
+        $logger->log('GEOBLOCK_DE: Blocked', Logger::LEVEL_INFO, 'webguard');
+    }
+
+    /**
      * Прогоняет один набор настроек и возвращает содержимое лог-файла.
      *
      * @param array $targetConfig
@@ -132,8 +156,7 @@ namespace {
             ], $targetConfig)],
         ]);
 
-        // Сообщение ровно такое, как его пишет Logger::event().
-        $logger->log('GEOBLOCK_DE: Blocked', Logger::LEVEL_INFO, 'webguard');
+        emit($logger);
         $logger->flush(true);
 
         return is_file($file) ? file_get_contents($file) : '(файл не создан)';
@@ -263,6 +286,160 @@ namespace {
     echo "  Владельцу, который хочет видеть только блокировки, это подходит;\n";
     echo "  если нужны и ошибки — добавьте 'application' и/или категорию\n";
     echo "  пакета, но тогда вернутся чужие записи.\n\n";
+
+    // ===============================================================
+    // 5. Где задавать traceLevel: в КОМПОНЕНТЕ log, а не в target.
+    //
+    // Это ключевая тонкость: traceLevel — свойство yii\log\Logger (доступно
+    // через компонент log), а НЕ yii\log\Target. Внутри target'а это опечатка.
+    // ===============================================================
+    echo "### 5. Где задавать traceLevel\n\n";
+
+    // 5a. В компоненте log — так это делает шаблон advanced.
+    $file = $tmp . '/place-component.log';
+    @unlink($file);
+
+    $loggerA = new Logger();
+    $dispA = new Dispatcher([
+        'logger'     => $loggerA,
+        'traceLevel' => 3,               // ← свойство КОМПОНЕНТА log
+        'targets'    => [[
+            'class'      => 'yii\log\FileTarget',
+            'logFile'    => $file,
+            'levels'     => ['info'],
+            'categories' => ['webguard'],
+            'logVars'    => [],
+        ]],
+    ]);
+    emit($loggerA);
+    $loggerA->flush(true);
+
+    $outA   = is_file($file) ? file_get_contents($file) : '';
+    $traceA = strpos(str_replace('\\', '/', $outA), 'in C:/DSH') !== false;
+
+    echo "  компонент log, traceLevel = 3 : трассировка " . ($traceA ? 'ЕСТЬ' : 'нет') . "\n";
+
+    if (!$traceA) {
+        $fails++;
+        echo "  FAIL: ожидалась трассировка при traceLevel = 3\n";
+    }
+
+    // 5b. То же, но traceLevel = 0 — трассировки быть не должно.
+    $file = $tmp . '/place-component-zero.log';
+    @unlink($file);
+
+    $loggerB = new Logger();
+    $dispB   = new Dispatcher([
+        'logger'     => $loggerB,
+        'traceLevel' => 0,
+        'targets'    => [[
+            'class'      => 'yii\log\FileTarget',
+            'logFile'    => $file,
+            'levels'     => ['info'],
+            'categories' => ['webguard'],
+            'logVars'    => [],
+        ]],
+    ]);
+    emit($loggerB);
+    $loggerB->flush(true);
+
+    $outB   = is_file($file) ? file_get_contents($file) : '';
+    $traceB = strpos(str_replace('\\', '/', $outB), 'in C:/DSH') !== false;
+
+    echo "  компонент log, traceLevel = 0 : трассировка " . ($traceB ? 'ЕСТЬ' : 'нет') . "\n";
+    echo "  строк в файле                 : "
+        . count(array_filter(explode("\n", trim($outB)))) . "\n";
+
+    if ($traceB) {
+        $fails++;
+        echo "  FAIL: трассировка осталась при traceLevel = 0\n";
+    }
+
+    // 5c. ВНУТРИ target — так делать нельзя.
+    echo "\n  попытка задать traceLevel внутри target:\n";
+
+    $file = $tmp . '/place-target.log';
+    @unlink($file);
+
+    try {
+        $loggerC = new Logger();
+        new Dispatcher([
+            'logger'  => $loggerC,
+            'targets' => [[
+                'class'      => 'yii\log\FileTarget',
+                'logFile'    => $file,
+                'levels'     => ['info'],
+                'categories' => ['webguard'],
+                'logVars'    => [],
+                'traceLevel' => 0,       // ← НЕ свойство Target
+            ]],
+        ]);
+
+        echo "    исключения не было (неожиданно)\n";
+        $fails++;
+    } catch (\Throwable $e) {
+        echo "    " . get_class($e) . "\n";
+        echo "    " . $e->getMessage() . "\n";
+        echo "    → traceLevel живёт в yii\\log\\Logger (компонент log),\n";
+        echo "      а не в target'е: внутри target'а это опечатка.\n";
+    }
+
+    echo "\n";
+
+    // ===============================================================
+    // 6. Трассировка глобальна: её нельзя убрать у одного таргета.
+    //
+    // Трассировка записывается В САМО СООБЩЕНИЕ в момент log(), до всякой
+    // фильтрации, а formatMessage() печатает её без условий. Значит один
+    // target не может её «не показывать» — только все сразу.
+    // ===============================================================
+    echo "### 6. Можно ли убрать трассировку только у одного таргета\n\n";
+
+    $fileOne = $tmp . '/global-one.log';
+    $fileTwo = $tmp . '/global-two.log';
+    @unlink($fileOne);
+    @unlink($fileTwo);
+
+    $loggerG = new Logger();
+    $dispG   = new Dispatcher([
+        'logger'     => $loggerG,
+        'traceLevel' => 2,
+        'targets'    => [
+            'one' => [
+                'class'      => 'yii\log\FileTarget',
+                'logFile'    => $fileOne,
+                'levels'     => ['info'],
+                'categories' => ['webguard'],
+                'logVars'    => [],
+            ],
+            'two' => [
+                'class'      => 'yii\log\FileTarget',
+                'logFile'    => $fileTwo,
+                'levels'     => ['info'],
+                'categories' => ['webguard'],
+                'logVars'    => [],
+            ],
+        ],
+    ]);
+    emit($loggerG);
+    $loggerG->flush(true);
+
+    $oneA = is_file($fileOne) ? file_get_contents($fileOne) : '';
+    $twoA = is_file($fileTwo) ? file_get_contents($fileTwo) : '';
+    $tOne = strpos(str_replace('\\', '/', $oneA), 'in C:/DSH') !== false;
+    $tTwo = strpos(str_replace('\\', '/', $twoA), 'in C:/DSH') !== false;
+
+    echo "  target 'one': трассировка " . ($tOne ? 'ЕСТЬ' : 'нет') . "\n";
+    echo "  target 'two': трассировка " . ($tTwo ? 'ЕСТЬ' : 'нет') . "\n";
+    echo "  → трассировка пишется в САМО сообщение при log() и попадает во все\n";
+    echo "    таргеты. Убрать её у одного таргета штатными средствами нельзя:\n";
+    echo "    либо traceLevel = 0 (глобально), либо свой target с\n";
+    echo "    переопределённым formatMessage().\n\n";
+
+    if (!$tOne || !$tTwo) {
+        $fails++;
+        echo "FAIL: ожидалась трассировка в обоих таргетах\n\n";
+    }
 
     // Чистка.
     foreach (glob($tmp . '/*.log') as $f) {

@@ -615,27 +615,46 @@ Yii::info($event . ': ' . $message, 'webguard');
 
 | Лишнее в логе | Откуда | Как убрать |
 |---|---|---|
-| `$_GET = []`, `$_POST`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` — по умолчанию все шесть переменных | `'logVars' => []` в target |
-| `in .../Logger.php:103`, `in .../Blocker.php:112` | `traceLevel` компонента `log` (в шаблоне advanced — `YII_DEBUG ? 3 : 0`) | `'traceLevel' => 0` |
+| `$_GET = []`, `$_POST`, `$_COOKIE`, `$_SESSION`, `$_SERVER` | `yii\log\Target::$logVars` — по умолчанию все шесть переменных | `'logVars' => []` **внутри target** |
+| `in .../Logger.php:103`, `in .../Blocker.php:112` | `traceLevel` компонента `log` (в шаблонах Yii — `YII_DEBUG ? 3 : 0`) | `'traceLevel' => 0` **внутри компонента log** |
+
+⚠️ **`traceLevel` и `logVars` задаются в РАЗНЫХ местах** — это самая частая
+ошибка при попытке почистить лог:
+
+* `logVars` — свойство конкретного **target**'а;
+* `traceLevel` — свойство **компонента `log`** (точнее, `yii\log\Logger`,
+  доступного как `Yii::$app->log`; у `Target` такого свойства НЕТ).
+
+Если положить `traceLevel` внутрь target, Yii бросит
+`UnknownPropertyException: Setting unknown property: yii\log\FileTarget::traceLevel`
+и трассировка останется.
 
 Итоговая конфигурация «только строка о блокировке»:
 
 ```php
 'components' => [
     'log' => [
-        'traceLevel' => 0,                   // ← убирает строки "in .../файл.php:NN"
+        'traceLevel' => 0,                   // ← уровень КОМПОНЕНТА log
         'targets' => [
             [
                 'class'      => 'yii\log\FileTarget',
                 'levels'     => ['info', 'error'],
                 'categories' => ['webguard'],  // ← только события WebGuard
                 'logFile'    => '@runtime/logs/webguard.log',
-                'logVars'    => [],            // ← убирает дамп $_GET/$_COOKIE/...
+                'logVars'    => [],            // ← уровень TARGET'а
             ],
         ],
     ],
 ],
 ```
+
+⚠️ **`traceLevel` действует на ВСЕ таргеты сразу.** Трассировка записывается
+в само сообщение в момент `Logger::log()`, до фильтрации, поэтому убрать её у
+одного target'а штатными средствами нельзя: либо `traceLevel => 0`
+(глобально), либо свой класс target'а с переопределённым `formatMessage()`.
+Если трассировка нужна для отладки в dev — используйте привычное
+`YII_DEBUG ? 3 : 0`, но тогда она будет и в логе блокировок.
+
 
 Результат — ровно одна строка на событие:
 

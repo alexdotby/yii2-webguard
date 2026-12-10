@@ -513,8 +513,11 @@ class DoctorController extends Controller
                 $this->stdout(
                     "         traceLevel = {$traceLevel} — к каждой строке добавятся\n"
                     . "         {$traceLevel} строки 'in .../файл.php:NN'. Для чистого лога\n"
-                    . "         задайте 'traceLevel' => 0 (в шаблоне advanced он равен\n"
-                    . "         YII_DEBUG ? 3 : 0).\n",
+                    . "         задайте 'traceLevel' => 0 ВНУТРИ КОМПОНЕНТА log\n"
+                    . "         (в шаблонах Yii он равен YII_DEBUG ? 3 : 0).\n"
+                    . "         ВНИМАНИЕ: это свойство компонента log, а НЕ target'а —\n"
+                    . "         у yii\\log\\Target такого свойства нет, и попытка задать\n"
+                    . "         его внутри target'а даёт UnknownPropertyException.\n",
                     Console::FG_YELLOW
                 );
             }

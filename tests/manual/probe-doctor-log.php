@@ -131,17 +131,20 @@ namespace {
     $seesTarget  = strpos($out, '@runtime/logs/app.log') !== false;
     $warnsVars   = strpos($out, 'logVars') !== false && strpos($out, "'logVars' => []") !== false;
     $warnsTrace  = strpos($out, 'traceLevel = 3') !== false;
-    $advisesZero = strpos($out, "'traceLevel' => 0") !== false;
+    $advisesZero = strpos($out, "ВНУТРИ КОМПОНЕНТА log") !== false;
+    $saysNotTarget = strpos($out, "а НЕ target'а") !== false;
 
     echo "  находит target           : " . ($seesTarget ? 'да' : 'НЕТ') . "\n";
     echo "  предупреждает о logVars  : " . ($warnsVars ? 'да' : 'НЕТ') . "\n";
     echo "  предупреждает о traceLevel: " . ($warnsTrace ? 'да' : 'НЕТ') . "\n";
-    echo "  советует traceLevel = 0  : " . ($advisesZero ? 'да' : 'НЕТ') . "\n\n";
+    echo "  советует traceLevel = 0  : " . ($advisesZero ? 'да' : 'НЕТ') . "\n";
+    echo "  уточняет, что это НЕ target: " . ($saysNotTarget ? 'да' : 'НЕТ') . "\n\n";
 
-    if (!$seesTarget)  { $fails++; echo "FAIL: target не найден\n\n"; }
-    if (!$warnsVars)   { $fails++; echo "FAIL: нет предупреждения о logVars\n\n"; }
-    if (!$warnsTrace)  { $fails++; echo "FAIL: нет предупреждения о traceLevel\n\n"; }
-    if (!$advisesZero) { $fails++; echo "FAIL: нет совета про traceLevel = 0\n\n"; }
+    if (!$seesTarget)    { $fails++; echo "FAIL: target не найден\n\n"; }
+    if (!$warnsVars)     { $fails++; echo "FAIL: нет предупреждения о logVars\n\n"; }
+    if (!$warnsTrace)    { $fails++; echo "FAIL: нет предупреждения о traceLevel\n\n"; }
+    if (!$advisesZero)   { $fails++; echo "FAIL: нет совета про traceLevel = 0\n\n"; }
+    if (!$saysNotTarget) { $fails++; echo "FAIL: не сказано, где именно задавать traceLevel\n\n"; }
 
     // 2. Чистые настройки: молчать о шуме, но показать target.
     echo "### 2. Чистый лог (logVars = [], traceLevel = 0)\n\n";
