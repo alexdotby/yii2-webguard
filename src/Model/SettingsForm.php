@@ -323,7 +323,7 @@ class SettingsForm extends Model
             'geoblock_sync_log_skip_static' => 'Исключить статику из лога nginx',
             'geoblock_sync_show_hint' => 'Показывать подсказку',
             'geoip_var' => 'Переменная nginx с кодом страны',
-            'webroot' => 'Веб-корень сайта (document root)',
+            'webroot' => 'Каталог для страницы блокировки',
         ];
     }
 

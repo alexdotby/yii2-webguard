@@ -180,6 +180,7 @@ php tests/manual/smoke-nginx.php      # 46 проверок генератора
 php tests/manual/probe-webroot.php    # 7 проверок «путь внутри веб-корня»
 php tests/manual/probe-blockuri.php   # 4 сценария привязки URI->файл (root)
 php tests/manual/probe-doctor-binding.php  # 6 проверок раздела 7a в doctor
+php tests/manual/probe-live-case.php  # пути боевой конфигурации (Plesk)
 python tests/manual/check-imports.py  # забытые use (fatal error в рантайме)
 python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и потеря <?php
 ```
@@ -209,7 +210,13 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
   (иначе админка и cron писали бы файл в разные места);
   `probe-doctor-binding.php` — что раздел 7a читает РЕАЛЬНЫЙ файл конфига и
   ловит устаревший (без `location`, либо с запрещённым `alias`), а не
-  подтверждает сам себя.
+  подтверждает сам себя;
+* `probe-live-case.php` фиксирует боевую конфигурацию Plesk (`confPath` =
+  `.../frontend/config/webguard/…`, файл рядом с ним) и проверяет, что файл
+  НЕ переезжает при заданном `webroot`. Проба появилась после реальной
+  регрессии: код дописывал `/webguard` к `webroot`, уже указывающему на
+  каталог `webguard`, и путь превращался в `.../webguard/webguard/…`.
+  Ключ `webroot` означает ровно каталог для файла, без добавления сегментов.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`

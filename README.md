@@ -279,7 +279,7 @@ return [
 | `geoblock_sync_server` | `0` | включить запись конфигов nginx |
 | `geoblock_sync_maps_path` | `/etc/nginx/conf.d/webguard-maps.auto.conf` | maps-конфиг, контекст `http{}` |
 | `geoblock_sync_conf_path` | `/etc/nginx/webguard/webguard-blocked.auto.conf` | blocked-конфиг, контекст `server{}` (не в `conf.d`!) |
-| `webroot` | `''` | где хранить HTML страницы блокировки; пусто — рядом с conf-файлом (в CLI `@webroot` не определён) |
+| `webroot` | `''` | каталог для HTML страницы блокировки; пусто — рядом с conf-файлом |
 
 ⚠️ **Заголовок страны подделываемый.** Guard читает
 `X-Geoip-Country-Code`, который должен ставить ваш nginx. Если приложение
@@ -401,8 +401,16 @@ if (alias && (!r->valid_location || r->uri_changed)) { /* alert */ }
 
 | `webroot` | Куда пишется HTML |
 |---|---|
-| пусто | рядом с conf-файлом |
-| задан | `<webroot>/webguard/` |
+| пусто | рядом с conf-файлом: `<dirname(confPath)>/webguard-blocked.html` |
+| задан | ровно указанный каталог: `<webroot>/webguard-blocked.html` |
+
+⚠️ **Ключ означает ИМЕННО каталог для файла, без добавления сегментов.**
+Раньше код дописывал `/webguard`, из-за чего при `webroot`, уже указывающем на
+каталог `webguard`, путь становился `.../webguard/webguard/...` и файл молча
+переезжал. Если вы задавали его как «корень сайта», то получится
+`<корень сайта>/webguard-blocked.html`, то есть файл в document root — это
+допустимо, но он будет отдаваться по HTTP как статика; удобнее указать
+каталог рядом с conf-файлом.
 
 ⚠️ **Алиас `@webroot` намеренно НЕ используется.** Его ставит только
 `yii\web\Application`, поэтому в CLI он пуст, и раньше путь зависел от того,
@@ -410,12 +418,13 @@ if (alias && (!r->valid_location || r->uri_changed)) { /* alert */ }
 а `yii webguard/sync-nginx` из cron — в другое. Теперь размещение зависит
 **только** от ключа `webroot`, поэтому результат одинаков в CLI и в web.
 
-Задайте `webroot`, если хотите держать HTML внутри сайта:
+Задайте `webroot`, если хотите положить HTML не рядом с conf-файлом:
 
 ```php
 // params-local.php
 'webguard' => [
-    'webroot' => '/var/www/vhosts/test.room/www/new.4mma.ru/frontend/web',
+    // файл окажется здесь: <этот каталог>/webguard-blocked.html
+    'webroot' => '/var/www/vhosts/test.room/www/new.4mma.ru/frontend/config/webguard',
 ],
 ```
 

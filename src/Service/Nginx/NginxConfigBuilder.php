@@ -370,21 +370,28 @@ class NginxConfigBuilder extends Component
     {
         $confDir = rtrim(dirname($confPath), '/\\');
 
-        // Явная настройка webroot — единственный источник «места для HTML».
+        // Каталог для HTML: явная настройка webroot, иначе — рядом с conf-файлом.
+        //
+        // webroot означает ИМЕННО каталог, куда кладётся файл, без каких-либо
+        // добавляемых сегментов. Раньше код дописывал '/webguard', из-за чего
+        // при webroot, уже указывающем на каталог webguard (боевая настройка:
+        // confPath = .../frontend/config/webguard/…), путь превращался в
+        // .../webguard/webguard/… и файл молча переезжал.
+        //
         // Алиас @webroot здесь СОЗНАТЕЛЬНО не используется: его ставит только
         // yii\web\Application, поэтому в CLI он пуст, и результат зависел бы от
         // того, кто запустил синхронизацию. Это и порождало рассинхрон:
         // админка писала файл в одно место, cron — в другое.
         $webroot = rtrim($this->settings->string('webroot', ''), '/\\');
 
-        $uri  = '/webguard-blocked.html';
-        $root = $webroot !== '' ? $webroot . '/webguard' : $confDir;
+        $uri = '/webguard-blocked.html';
+        $dir = $webroot !== '' ? $webroot : $confDir;
 
-        if ($root === '') {
-            $root = '/';
+        if ($dir === '') {
+            $dir = '/';
         }
 
-        return [$root . $uri, $uri, $root];
+        return [$dir . $uri, $uri, $dir];
     }
 
     /**
