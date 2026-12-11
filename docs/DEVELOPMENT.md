@@ -202,6 +202,7 @@ php tests/manual/probe-log-output.php # logVars/traceLevel/categories на ре�
 php tests/manual/probe-bypass-cookie.php # подпись куки _bypass (encodeValue)
 php tests/manual/probe-block-log.php  # журнал блокировок: структура конфига
 php tests/manual/probe-nginx-errorlog.php # обнаружение провалившегося reload
+php tests/manual/probe-doctor-blocklog.php # раздел 7b в doctor
 ```
 
 ### Стенд на настоящем nginx
@@ -332,6 +333,11 @@ Python, потому что Windows-curl в этой среде падает с
   Здесь же нашлась ловушка: `filesize()` кэшируется PHP на время запроса, и
   без `clearstatcache()` метка оставалась старой — каждая синхронизация
   объявляла бы reload провалившимся.
+* `probe-doctor-blocklog.php` — раздел 7b команды `doctor` на временном
+  каталоге: логирование выключено, файла нет, файл пуст, путь пуст, каталога
+  нет, конфиг новее журнала. Проба проверяет не только текст, но и то, что
+  раздел НЕ выдаёт проблем там, где их нет: пустой файл — нормальное
+  состояние, а не поломка.
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`
