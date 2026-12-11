@@ -204,6 +204,8 @@ php tests/manual/probe-block-log.php  # журнал блокировок: ст�
 php tests/manual/probe-nginx-errorlog.php # обнаружение провалившегося reload
 php tests/manual/probe-doctor-blocklog.php # раздел 7b в doctor
 php tests/manual/probe-arg-flag.php   # GET-параметры: наличие vs '= 1'
+php tests/manual/probe-cookie-value.php   # какое значение куки _bypass уходит браузеру
+php tests/manual/probe-cookie-forgery.php # подделанная кука отбрасывается PHP
 ```
 
 ### Стенд на настоящем nginx
@@ -217,6 +219,7 @@ php tests/manual/probe-arg-flag.php   # GET-параметры: наличие v
 python tests/manual/nginx-lab/probe-nginx-log.py
 python tests/manual/nginx-lab/probe-arg-flag.py
 python tests/manual/nginx-lab/probe-captcha-bypass.py
+python tests/manual/nginx-lab/probe-cookie-nginx.py
 ```
 
 Он поднимает nginx на портах 8081-8090 и проверяет то, что иначе пришлось бы
@@ -242,7 +245,16 @@ python tests/manual/nginx-lab/probe-captcha-bypass.py
   ложью и пустую строку, и `"0"`, а PHP сравнивает с `''`. Именно `!= ""` —
   единственная форма, совпадающая с PHP. Здесь воспроизведён боевой дефект:
   пройденная капча не разблокировала сайт, потому что токен SmartCaptcha —
-  длинная строка, а условие требовало `= 1`.
+  длинная строка, а условие требовало `= 1`;
+* **кука `_bypass` в браузере — это ПОДПИСЬ, а не `1`.** `probe-cookie-value.php`
+  печатает настоящее значение от `Security::hashData()` (~100 символов) в
+  `out/cookie-value.json`, а `probe-cookie-nginx.py` подаёт его настоящему nginx.
+  Значение не хардкодится намеренно: иначе проба проверяла бы выдуманную строку
+  вместо того, что реально приходит в браузер. `= "1"` подпись не пропускает —
+  поэтому nginx «не видел» куку. Отдельно `probe-cookie-forgery.php` показывает
+  на настоящем `Security::validateData()`, что подпись чужим ключом, сырое `1` и
+  мусор отбрасываются: ослабление условия в nginx защиту не снимает, потому что
+  подпись проверяет PHP.
 
 Почему отдельный скрипт: проверяется поведение `yii\log\Target`
 (`getContextMessage()`, `filterMessages()`) на настоящем фреймворке, а не на

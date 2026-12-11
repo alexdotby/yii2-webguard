@@ -132,7 +132,12 @@ $checks = [
     'location: URL blacklist форсирует' => preg_match('/webguard_url_blacklist = 1.*?set \$webguard_block 1;/s', $location) === 1,
     'location: URL whitelist сбрасывает' => preg_match('/webguard_url_whitelist = 1.*?set \$webguard_block 0;/s', $location) === 1,
     'location: URL blacklist ПОСЛЕ IP whitelist' => strpos($location, '$webguard_url_blacklist = 1') > strpos($location, '$webguard_ip_whitelist = 1'),
-    'location: кука _bypass' => has($location, 'if ($cookie__bypass = "1")'),
+    // Кука _bypass проверяется на НЕПУСТОЕ значение, а не на '= "1"'.
+    // Response::sendCookies() ПОДПИСЫВАЕТ значение, поэтому браузер хранит
+    // подпись (~100 символов), а не '1' — условие '= "1"' не выполнялось
+    // никогда, и nginx куку «не видел». Проверено на настоящем nginx:
+    // tests/manual/nginx-lab/probe-cookie-nginx.py.
+    'location: кука _bypass непустая' => has($location, 'if ($cookie__bypass != "")'),
     // GET-параметры проверяются на НЕПУСТОЕ значение, а не на равенство «1»:
     // реальные значения — '?utm_source=google', '?gclid=Cjw...', а токен
     // SmartCaptcha вообще длинная строка. Форма '= 1' не срабатывала никогда,
@@ -141,8 +146,10 @@ $checks = [
     'location: UTM непустой' => has($location, 'if ($arg_utm_source != "")'),
     'location: click-id gclid непустой' => has($location, 'if ($arg_gclid != "")'),
     'location: токен капчи непустой' => has($location, 'if ($arg_webguard_captcha_token != "")'),
-    // Страховка от возврата дефекта: сравнения с «1» у GET-параметров быть не должно.
+    // Страховка от возврата дефекта: сравнений с «1» быть не должно ни у
+    // GET-параметров, ни у куки (в куке лежит подпись, а не '1').
     'location: нет сравнений $arg_* с 1' => preg_match('/if \(\$arg_[a-z0-9_]+ = 1\)/', $location) !== 1,
+    'location: кука не сравнивается с "1"' => strpos($location, '$cookie__bypass = "1"') === false,
     'location: нет двойного знака (= !=)' => strpos($location, '= != ') === false,
     'location: self-exclusion reset ПОСЛЕ log_block' => strpos($location, 'Self-exclusion reset') > strpos($location, 'Block logging switch'),
     'location: access_log с условием' => has($location, 'access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_block;'),

@@ -793,63 +793,78 @@ class NginxConfigBuilder extends Component
         }
 
         if ($opts['bypassEnabled']) {
-            $lines = array_merge($lines, $this->setFlag('$cookie__bypass', '0', '"1"'));
+            $lines = array_merge($lines, $this->setNotEmptyFlag('$cookie__bypass'));
 
             // UTM и click-id уважают wl_utm_enabled, whitelist_enabled и
             // групповые флаги wl_utm_detect_* — ровно как в PHP
             // (WhitelistGuard::checkUtm + Tracking::clickGroups).
             if ($opts['whitelistEnabled'] && $opts['utmEnabled']) {
                 foreach ($opts['utmKeys'] as $key) {
-                    $lines = array_merge($lines, $this->setArgFlag($key));
+                    $lines = array_merge($lines, $this->setNotEmptyFlag('$arg_' . $key));
                 }
 
                 foreach ($opts['clickKeys'] as $key) {
-                    $lines = array_merge($lines, $this->setArgFlag($key));
+                    $lines = array_merge($lines, $this->setNotEmptyFlag('$arg_' . $key));
                 }
             }
         }
 
         if ($opts['captchaEnabled']) {
-            $lines = array_merge($lines, $this->setArgFlag(Tracking::CAPTCHA_TOKEN));
+            $lines = array_merge($lines, $this->setNotEmptyFlag('$arg_' . Tracking::CAPTCHA_TOKEN));
         }
 
         return $lines;
     }
 
     /**
-     * Генерирует блок, сбрасывающий блокировку при НЕПУСТОМ GET-параметре.
+     * Генерирует блок, сбрасывающий блокировку при НЕПУСТОМ значении.
      *
-     * ПОЧЕМУ НЕ '= 1'. Раньше здесь стояло
+     * ПОЧЕМУ НЕ '= 1'. Раньше для GET-параметров стояло
      *
      *     if ($arg_utm_source = 1) { set $webguard_block 0; }
      *
      * то есть требовалось, чтобы параметр БЫЛ РАВЕН единице. Настоящие значения
      * другие: `?utm_source=google`, `?gclid=CjwKCA...`, `?webguard_captcha_token=
      * <длинная строка>`. Условие не срабатывало никогда, поэтому после успешно
-     * пройденной капчи блокировка СОХРАНЯЛАСЬ: браузер уходил на
-     * `?webguard_captcha_token=...`, а nginx продолжал отдавать страницу
-     * блокировки. Проверено на настоящем nginx 1.27.4 (в Joomla-эталоне стояла
-     * проверка наличия — `if ($arg_webguard_captcha_token) {`).
+     * пройденной капчи блокировка СОХРАНЯЛАСЬ. Проверено на настоящем
+     * nginx 1.27.4; в Joomla-эталоне стояла проверка наличия.
      *
-     * ПОЧЕМУ НЕ ПРОСТО 'if ($arg_x)'. В nginx ложью считаются И пустая строка,
-     * И строка "0" — а PHP-сторона (`RequestContext::param()`) сравнивает с '',
-     * поэтому `?utm_source=0` в PHP пропускает, а `if ($arg_x)` — нет. Форма
-     * `!= ""` совпадает с PHP на всех значениях, включая "0". Проверено:
-     * tests/manual/nginx-lab/probe-arg-flag.py, tests/manual/probe-arg-flag.php.
+     * ПОЧЕМУ НЕ ПРОСТО 'if ($var)'. В nginx ложью считаются И пустая строка,
+     * И строка "0" — а PHP (`RequestContext::param()`) сравнивает с '', поэтому
+     * `?utm_source=0` в PHP пропускает, а `if ($var)` — нет. Форма `!= ""`
+     * совпадает с PHP на всех значениях, включая "0".
+     *
+     * ПОЧЕМУ ЭТО ЖЕ ДЛЯ КУКИ _bypass. `Response::sendCookies()` при включённой
+     * валидации (значение по умолчанию) ПОДПИСЫВАЕТ значение куки:
+     *
+     *     $value = Security::hashData(serialize([$name, $value]), $key);
+     *
+     * поэтому браузер хранит не '1', а подпись длиной около 100 символов.
+     * Условие `if ($cookie__bypass = "1")` не выполнялось НИКОГДА — nginx куку
+     * «не видел», и посетитель после капчи снова получал блокировку. Проверено
+     * на настоящем nginx: с `= "1"` подпись не пропускается, с `!= ""` —
+     * пропускается, а без куки запрос по-прежнему блокируется.
+     *
+     * БЕЗОПАСНОСТЬ. nginx НЕ МОЖЕТ проверить подпись: ключ есть только у PHP.
+     * Подделанная кука пройдёт nginx, но `Request::loadCookies()` отбросит
+     * значение без валидной подписи, и PHP-конвейер заблокирует запрос по тем
+     * же правилам (nginx и PHP генерируются из одних настроек). Это не ослабление:
+     * в Joomla-оригинале кука и вовсе была сырой '1', то есть подделывалась
+     * тривиально.
      *
      * Кавычки обязательны: без них nginx попытается разобрать значение как
      * выражение.
      *
-     * @param string $key Имя GET-параметра (без '$arg_')
+     * @param string $variable Имя переменной nginx (с '$')
      * @return string[]
      */
-    protected function setArgFlag($key)
+    protected function setNotEmptyFlag($variable)
     {
         // Условие формируется ЗДЕСЬ, а не через setFlag(): setFlag() подставляет
-        // знак '=', и получается 'if ($arg_x = != "")' — невалидный конфиг
-        // (nginx откажется стартовать: «unexpected "!="»). Проверено.
+        // знак '=', и получается 'if ($var = != "")' — невалидный конфиг
+        // (nginx не стартует: «unexpected "!="»). Проверено.
         return [
-            'if ($arg_' . $key . ' != "") {',
+            'if (' . $variable . ' != "") {',
             '    set $webguard_block 0;',
             '}',
         ];
