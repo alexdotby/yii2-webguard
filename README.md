@@ -708,6 +708,63 @@ php yii webguard/doctor     # раздел 5 покажет targets и их logV
 ],
 ```
 
+### Как добавить в лог User-Agent
+
+`'logVars' => []` убирает дамп суперглобалов, но вместе с ним теряется и
+`User-Agent` — он лежит в `$_SERVER`. Весь `$_SERVER` возвращать не нужно:
+`logVars` понимает **точечную нотацию** (с yii2 2.0.9), поэтому берётся один
+ключ:
+
+```php
+'logVars' => ['_SERVER.HTTP_USER_AGENT'],   // ← только User-Agent
+```
+
+Он появится отдельной компактной контекст-записью:
+
+```
+2026-12-11 09:40:03 [-][-][-][info][webguard] GEOBLOCK_DE: Blocked
+2026-12-11 09:40:03 [-][-][-][info][application] $_SERVER = [
+    'HTTP_USER_AGENT' => 'Mozilla/5.0 ...'
+]
+```
+
+**Или прямо в строке события** — свойство `prefix` target'а перебивает штатный
+`[ip][user][session]`, и UA оказывается на одной строке с событием (удобнее для
+`grep`):
+
+```php
+[
+    'class'      => 'yii\log\FileTarget',
+    'levels'     => ['info', 'warning', 'error'],
+    'categories' => ['webguard'],
+    'logFile'    => '@runtime/logs/webguard-php.log',
+    'logVars'    => [],
+    'prefix'     => function ($message) {
+        // isset() обязателен: в консоли HTTP_USER_AGENT не существует
+        $ua = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '-';
+        $ip = isset($_SERVER['REMOTE_ADDR'])     ? $_SERVER['REMOTE_ADDR']     : '-';
+
+        return '[' . $ip . '][' . $ua . '] ';
+    },
+],
+```
+
+```
+2026-12-11 09:41:12 [48.102.3.40][Mozilla/5.0 ...] [info][webguard] GEOBLOCK_DE: Blocked
+```
+
+⚠️ **Без `isset()`** каждая строка в консоли получит `Undefined index:
+HTTP_USER_AGENT`: в CLI этого ключа нет. Пакет запускает
+`yii webguard/sync-nginx` из консоли, поэтому проверка обязательна.
+
+⚠️ **Блокировки nginx сюда не попадут** — такой запрос до PHP не доходит.
+`User-Agent` для них есть в `geoblock_sync_log_path` (поле уже включено в
+`log_format`). В таблице `webguard_log` (`user_agent`, до 255 символов) UA
+хранится независимо от файлового лога.
+
+Подробнее и с разбором версий — в TROUBLESHOOTING, статья «Как добавить в
+`webguard-php.log` User-Agent».
+
 ⚠️ **`dryRun` не управляет nginx.** Это флаг только PHP-конвейера: запросы не
 прерываются, а вместо блокировки пишется событие `DRYRUN_BLOCK`. Если при
 этом включён `geoblock_sync_server`, nginx продолжит блокировать сам, и в

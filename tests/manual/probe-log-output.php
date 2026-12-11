@@ -125,11 +125,12 @@ namespace {
     /**
      * Прогоняет один набор настроек и возвращает содержимое лог-файла.
      *
-     * @param array $targetConfig
-     * @param int   $traceLevel
+     * @param array    $targetConfig
+     * @param int      $traceLevel
+     * @param string[] $server Подмена $_SERVER (для проверки CLI без User-Agent)
      * @return string
      */
-    function runLog(array $targetConfig, $traceLevel = 0)
+    function runLog(array $targetConfig, $traceLevel = 0, array $server = null)
     {
         global $tmp;
 
@@ -139,9 +140,23 @@ namespace {
         $_FILES   = [];
         $_COOKIE  = ['advanced-frontend' => 'lh2fio5th2lqt4b5qk97psuvv7'];
         $_SESSION = ['itemsCounter' => 168, 'JivoLoaded' => 1];
-        $_SERVER  = ['REMOTE_ADDR' => '48.102.3.40'];
+        $_SERVER  = $server !== null
+            ? $server
+            : [
+                'REMOTE_ADDR'     => '48.102.3.40',
+                'HTTP_USER_AGENT' => 'Mozilla/5.0 (probe)',
+                'REQUEST_URI'     => '/catalog/',
+                'SERVER_NAME'     => 'new.4mma.ru',
+            ];
 
-        $file = $tmp . '/case-' . substr(md5(serialize([$targetConfig, $traceLevel])), 0, 8) . '.log';
+        // Имя файла — по счётчику, а НЕ по serialize($targetConfig): в конфиге
+        // бывает замыкание ('prefix' => function ...), а serialize() на
+        // замыкании бросает Exception «Serialization of 'Closure' is not
+        // allowed». Проба на этом уже падала.
+        static $case = 0;
+        $case++;
+
+        $file = $tmp . '/case-' . $case . '.log';
         @unlink($file);
 
         $logger = new Logger();
@@ -229,6 +244,148 @@ namespace {
     if ($hasCookie) {
         $fails++;
         echo "FAIL: cookie попал в лог, хотя logVars = ['_SERVER']\n\n";
+    }
+
+    // ===============================================================
+    // 3b. Только user_agent в логе — точечная нотация logVars.
+    //
+    // ArrayHelper::filter() понимает правило 'var.key' (с yii2 2.0.9), поэтому
+    // из $_SERVER можно взять ОДИН ключ, не вываливая в лог весь суперглобал.
+    // Проверяем оба варианта: 'logVars' => ['_SERVER.HTTP_USER_AGENT'] как
+    // замену прежнему ['_GET', '_POST', ...] и дополнительный таргет.
+    // ===============================================================
+    echo "### 3b. Только User-Agent: logVars => ['_SERVER.HTTP_USER_AGENT']\n\n";
+
+    $out = runLog([
+        'categories' => ['webguard'],
+        'logVars'    => ['_SERVER.HTTP_USER_AGENT'],
+    ], 0);
+    echo $out;
+
+    $norm = str_replace('\\', '/', $out);
+
+    $hasUa     = strpos($out, 'Mozilla/5.0 (probe)') !== false;
+    $hasOther  = strpos($out, 'REMOTE_ADDR') !== false;
+    $hasCookie = strpos($out, 'advanced-frontend') !== false;
+    $hasTrace  = strpos($norm, 'in C:/DSH') !== false;
+    $hasBlock  = strpos($out, 'GEOBLOCK_DE: Blocked') !== false;
+
+    echo "  строка блокировки  : " . ($hasBlock ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  User-Agent         : " . ($hasUa ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  прочий \$_SERVER    : " . ($hasOther ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  cookie             : " . ($hasCookie ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  строки трассировки : " . ($hasTrace ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  строк в файле      : " . count(array_filter(explode("\n", trim($out)))) . "\n\n";
+
+    if (!$hasUa) {
+        $fails++;
+        echo "FAIL: User-Agent не попал в лог — точечная нотация не сработала\n\n";
+    }
+    if ($hasOther || $hasCookie || $hasTrace) {
+        $fails++;
+        echo "FAIL: кроме User-Agent в лог попало лишнее\n\n";
+    }
+    if (!$hasBlock) {
+        $fails++;
+        echo "FAIL: строка блокировки потерялась\n\n";
+    }
+
+    // ===============================================================
+    // 3c. В CLI HTTP_USER_AGENT отсутствует. ArrayHelper::filter() при
+    //     отсутствующем ключе молча пропускает правило (continue 2), поэтому
+    //     контекст-записи не будет вовсе — и это НЕ ошибка конфигурации.
+    // ===============================================================
+    echo "### 3c. Консольный запуск: HTTP_USER_AGENT отсутствует\n\n";
+
+    $out = runLog([
+        'categories' => ['webguard'],
+        'logVars'    => ['_SERVER.HTTP_USER_AGENT'],
+    ], 0, ['REMOTE_ADDR' => '127.0.0.1']);   // $_SERVER есть, UA нет
+    echo $out;
+
+    $hasBlock = strpos($out, 'GEOBLOCK_DE: Blocked') !== false;
+    $hasEmpty = strpos($out, '$_SERVER =') !== false;
+
+    echo "  строка блокировки   : " . ($hasBlock ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  пустая контекст-запись : " . ($hasEmpty ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  строк в файле       : " . count(array_filter(explode("\n", trim($out)))) . "\n\n";
+
+    if (!$hasBlock) {
+        $fails++;
+        echo "FAIL: строка блокировки потерялась в консоли\n\n";
+    }
+    if ($hasEmpty) {
+        $fails++;
+        echo "FAIL: появилась пустая контекст-запись\n\n";
+    }
+
+    // ===============================================================
+    // 3d. User-Agent в КАЖДОЙ строке — через callback 'prefix'.
+    //
+    // Вариант 3b печатает UA отдельной контекст-записью с категорией
+    // 'application'. Если хочется видеть UA рядом с самим событием (удобнее
+    // для grep и сортировки), его подставляет getMessagePrefix(): свойство
+    // 'prefix' перебивает штатный "[ip][user][session]".
+    // ===============================================================
+    echo "### 3d. User-Agent в каждой строке: 'prefix' => function (\$message)\n\n";
+
+    // Колбэк повторяет то, что владелец положит в конфиг. Обязательно с
+    // проверкой наличия ключа: в консоли HTTP_USER_AGENT не существует, и без
+    // isset() каждая строка лога получит предупреждение о неопределённом индексе.
+    $uaPrefix = function ($message) {
+        $ua = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '-';
+        $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '-';
+
+        return '[' . $ip . '][' . $ua . '] ';
+    };
+
+    $out = runLog([
+        'categories' => ['webguard'],
+        'logVars'    => [],
+        'prefix'     => $uaPrefix,
+    ], 0);
+    echo $out;
+
+    $hasUa     = strpos($out, '[48.102.3.40][Mozilla/5.0 (probe)]') !== false;
+    $hasBlock  = strpos($out, 'GEOBLOCK_DE: Blocked') !== false;
+    $hasDump   = strpos($out, '$_SERVER') !== false;
+
+    echo "  строка блокировки   : " . ($hasBlock ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  User-Agent в строке : " . ($hasUa ? 'ЕСТЬ' : 'НЕТ') . "\n";
+    echo "  дамп суперглобалов  : " . ($hasDump ? 'ЕСТЬ (лишнее)' : 'нет') . "\n";
+    echo "  строк в файле       : " . count(array_filter(explode("\n", trim($out)))) . "\n\n";
+
+    if (!$hasUa || !$hasBlock) {
+        $fails++;
+        echo "FAIL: UA не попал в строку события\n\n";
+    }
+    if ($hasDump) {
+        $fails++;
+        echo "FAIL: вместе с UA вернулся дамп суперглобалов\n\n";
+    }
+
+    // В консоли UA нет: колбэк обязан деградировать без предупреждений.
+    echo "  -- то же в консоли (HTTP_USER_AGENT отсутствует) --\n\n";
+
+    $prev = error_reporting(E_ALL);
+    $out  = runLog([
+        'categories' => ['webguard'],
+        'logVars'    => [],
+        'prefix'     => $uaPrefix,
+    ], 0, ['REMOTE_ADDR' => '127.0.0.1']);
+
+    error_reporting($prev);
+    echo $out;
+
+    $consoleOk = strpos($out, '[127.0.0.1][-]') !== false
+        && strpos($out, 'Undefined index') === false
+        && strpos($out, 'Undefined array key') === false;
+
+    echo "\n  подстановка без предупреждений : " . ($consoleOk ? 'да' : 'НЕТ') . "\n\n";
+
+    if (!$consoleOk) {
+        $fails++;
+        echo "FAIL: в консоли колбэк даёт предупреждение или пустой префикс\n\n";
     }
 
     // ===============================================================

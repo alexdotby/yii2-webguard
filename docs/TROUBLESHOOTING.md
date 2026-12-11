@@ -482,6 +482,81 @@ target'а нельзя: либо `traceLevel => 0` глобально, либо 
 Проверка: `tests/manual/probe-log-output.php` (на настоящем yii2 2.0.49) и
 `tests/manual/probe-doctor-log.php`.
 
+### Как добавить в `webguard-php.log` User-Agent
+
+Ловушка: `'logVars' => []` (которым убирают дамп суперглобалов) заодно убирает и
+`User-Agent`, потому что он живёт в `$_SERVER`. Возвращать весь `$_SERVER`
+обратно не нужно — `ArrayHelper::filter()` понимает **точечную нотацию**, и с
+yii2 2.0.9 можно взять один ключ:
+
+```php
+[
+    'class'      => 'yii\log\FileTarget',
+    'levels'     => ['info', 'warning', 'error'],
+    'categories' => ['webguard'],
+    'logFile'    => '@runtime/logs/webguard-php.log',
+    'logVars'    => ['_SERVER.HTTP_USER_AGENT'],   // ← только User-Agent
+],
+```
+
+Результат — компактная контекст-запись рядом с событием:
+
+```
+2026-12-11 09:40:03 [-][-][-][info][webguard] GEOBLOCK_DE: Blocked
+2026-12-11 09:40:03 [-][-][-][info][application] $_SERVER = [
+    'HTTP_USER_AGENT' => 'Mozilla/5.0 ...'
+]
+```
+
+Если `$_SERVER.HTTP_USER_AGENT` отсутствует (консольный запуск), правило молча
+пропускается — пустой контекст-записи не появляется.
+
+**Вариант 2 — User-Agent прямо в строке события** (удобнее для grep, потому что
+UA оказывается на той же строке, что и событие). Свойство `prefix` target'а
+перебивает штатный `[ip][user][session]`:
+
+```php
+[
+    'class'      => 'yii\log\FileTarget',
+    'levels'     => ['info', 'warning', 'error'],
+    'categories' => ['webguard'],
+    'logFile'    => '@runtime/logs/webguard-php.log',
+    'logVars'    => [],
+    'prefix'     => function ($message) {
+        // isset() обязателен: в консоли HTTP_USER_AGENT не существует
+        $ua = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '-';
+        $ip = isset($_SERVER['REMOTE_ADDR'])     ? $_SERVER['REMOTE_ADDR']     : '-';
+
+        return '[' . $ip . '][' . $ua . '] ';
+    },
+],
+```
+
+```
+2026-12-11 09:41:12 [48.102.3.40][Mozilla/5.0 ...] [info][webguard] GEOBLOCK_DE: Blocked
+```
+
+⚠️ **Без `isset()`** каждая строка в консоли получит `Undefined index:
+HTTP_USER_AGENT` — в CLI этого ключа нет никогда. Пакет запускает
+`yii webguard/sync-nginx` из консоли, поэтому проверка обязательна.
+
+| Что | Откуда | Где задавать |
+|---|---|---|
+| `[ip][user][session]` по умолчанию | `Target::getMessagePrefix()` | свойство `prefix` (с 2.0.0) |
+| Один ключ `$_SERVER` | `ArrayHelper::filter()` | `logVars` с `'_SERVER.KEY'` (с 2.0.9) |
+
+Оба варианта проверены на настоящем yii2: `probe-log-output.php`, секции 3b,
+3c и 3d. Пакет требует `yiisoft/yii2 ^2.0.13`, поэтому доступны оба.
+
+⚠️ **Не путайте с журналом в админке.** `User-Agent` уже хранится в таблице
+`webguard_log` (поле `user_agent`, обрезается до 255 символов; выводится на
+странице «Журнал событий»); речь здесь идёт только о файловом логе `Yii::info()`.
+
+⚠️ **Блокировки nginx сюда не попадут.** Запрос, заблокированный на уровне
+nginx, до PHP не доходит, поэтому `User-Agent` для него есть только в
+`geoblock_sync_log_path` — он уже входит в `log_format webguard_block`
+(`"$http_user_agent"`).
+
 ---
 
 ## PHP не пишет лог геоблока в `geoblock_sync_log_path`

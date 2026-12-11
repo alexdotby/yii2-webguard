@@ -198,7 +198,7 @@ python tests/manual/check-php71.py    # синтаксис PHP 7.2+ и поте�
 
 ```bash
 python tests/manual/fetch-yii2.py     # однократно: кладёт yii2 в tests/manual/vendor-yii2/
-php tests/manual/probe-log-output.php # logVars/traceLevel/categories на реальном Target
+php tests/manual/probe-log-output.php # logVars/traceLevel/categories/UA на реальном Target
 php tests/manual/probe-bypass-cookie.php # подпись куки _bypass (encodeValue)
 php tests/manual/probe-block-log.php  # журнал блокировок: структура конфига
 php tests/manual/probe-nginx-errorlog.php # обнаружение провалившегося reload
@@ -338,6 +338,15 @@ Python, потому что Windows-curl в этой среде падает с
   нет, конфиг новее журнала. Проба проверяет не только текст, но и то, что
   раздел НЕ выдаёт проблем там, где их нет: пустой файл — нормальное
   состояние, а не поломка.
+* `probe-log-output.php` (секции 3b-3d) — как вернуть в лог `User-Agent`,
+  который пропадает вместе с `'logVars' => []`. Показано, что `logVars`
+  понимает точечную нотацию (`'_SERVER.HTTP_USER_AGENT'` даёт один ключ вместо
+  всего суперглобала) и что колбэк `prefix` ставит UA в саму строку события.
+  Отдельно проверена консоль, где `HTTP_USER_AGENT` не существует: правило
+  `logVars` молча пропускается, а колбэк с `isset()` не даёт предупреждений.
+  Проба нашла и собственную ошибку: имя лог-файла считалось через
+  `serialize($targetConfig)`, а конфиг с замыканием в `prefix` роняет
+  `serialize()` — «Serialization of 'Closure' is not allowed».
 
 `check-php71.py` — не формальность: он ловит то, что `php -l` пропускает.
 Им найдены два дефекта: `config/webguard.php` без открывающего `<?php`
