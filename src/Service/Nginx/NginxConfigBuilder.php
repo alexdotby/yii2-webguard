@@ -800,20 +800,59 @@ class NginxConfigBuilder extends Component
             // (WhitelistGuard::checkUtm + Tracking::clickGroups).
             if ($opts['whitelistEnabled'] && $opts['utmEnabled']) {
                 foreach ($opts['utmKeys'] as $key) {
-                    $lines = array_merge($lines, $this->setFlag('$arg_' . $key, '0'));
+                    $lines = array_merge($lines, $this->setArgFlag($key));
                 }
 
                 foreach ($opts['clickKeys'] as $key) {
-                    $lines = array_merge($lines, $this->setFlag('$arg_' . $key, '0'));
+                    $lines = array_merge($lines, $this->setArgFlag($key));
                 }
             }
         }
 
         if ($opts['captchaEnabled']) {
-            $lines = array_merge($lines, $this->setFlag('$arg_' . Tracking::CAPTCHA_TOKEN, '0'));
+            $lines = array_merge($lines, $this->setArgFlag(Tracking::CAPTCHA_TOKEN));
         }
 
         return $lines;
+    }
+
+    /**
+     * Генерирует блок, сбрасывающий блокировку при НЕПУСТОМ GET-параметре.
+     *
+     * ПОЧЕМУ НЕ '= 1'. Раньше здесь стояло
+     *
+     *     if ($arg_utm_source = 1) { set $webguard_block 0; }
+     *
+     * то есть требовалось, чтобы параметр БЫЛ РАВЕН единице. Настоящие значения
+     * другие: `?utm_source=google`, `?gclid=CjwKCA...`, `?webguard_captcha_token=
+     * <длинная строка>`. Условие не срабатывало никогда, поэтому после успешно
+     * пройденной капчи блокировка СОХРАНЯЛАСЬ: браузер уходил на
+     * `?webguard_captcha_token=...`, а nginx продолжал отдавать страницу
+     * блокировки. Проверено на настоящем nginx 1.27.4 (в Joomla-эталоне стояла
+     * проверка наличия — `if ($arg_webguard_captcha_token) {`).
+     *
+     * ПОЧЕМУ НЕ ПРОСТО 'if ($arg_x)'. В nginx ложью считаются И пустая строка,
+     * И строка "0" — а PHP-сторона (`RequestContext::param()`) сравнивает с '',
+     * поэтому `?utm_source=0` в PHP пропускает, а `if ($arg_x)` — нет. Форма
+     * `!= ""` совпадает с PHP на всех значениях, включая "0". Проверено:
+     * tests/manual/nginx-lab/probe-arg-flag.py, tests/manual/probe-arg-flag.php.
+     *
+     * Кавычки обязательны: без них nginx попытается разобрать значение как
+     * выражение.
+     *
+     * @param string $key Имя GET-параметра (без '$arg_')
+     * @return string[]
+     */
+    protected function setArgFlag($key)
+    {
+        // Условие формируется ЗДЕСЬ, а не через setFlag(): setFlag() подставляет
+        // знак '=', и получается 'if ($arg_x = != "")' — невалидный конфиг
+        // (nginx откажется стартовать: «unexpected "!="»). Проверено.
+        return [
+            'if ($arg_' . $key . ' != "") {',
+            '    set $webguard_block 0;',
+            '}',
+        ];
     }
 
     /**

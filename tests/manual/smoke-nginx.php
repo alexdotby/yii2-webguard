@@ -133,9 +133,17 @@ $checks = [
     'location: URL whitelist сбрасывает' => preg_match('/webguard_url_whitelist = 1.*?set \$webguard_block 0;/s', $location) === 1,
     'location: URL blacklist ПОСЛЕ IP whitelist' => strpos($location, '$webguard_url_blacklist = 1') > strpos($location, '$webguard_ip_whitelist = 1'),
     'location: кука _bypass' => has($location, 'if ($cookie__bypass = "1")'),
-    'location: UTM' => has($location, 'if ($arg_utm_source = 1)'),
-    'location: click-id gclid' => has($location, 'if ($arg_gclid = 1)'),
-    'location: токен капчи' => has($location, 'if ($arg_webguard_captcha_token = 1)'),
+    // GET-параметры проверяются на НЕПУСТОЕ значение, а не на равенство «1»:
+    // реальные значения — '?utm_source=google', '?gclid=Cjw...', а токен
+    // SmartCaptcha вообще длинная строка. Форма '= 1' не срабатывала никогда,
+    // из-за чего пройденная капча не разблокировала сайт. Проверено на
+    // настоящем nginx: tests/manual/nginx-lab/probe-captcha-bypass.py.
+    'location: UTM непустой' => has($location, 'if ($arg_utm_source != "")'),
+    'location: click-id gclid непустой' => has($location, 'if ($arg_gclid != "")'),
+    'location: токен капчи непустой' => has($location, 'if ($arg_webguard_captcha_token != "")'),
+    // Страховка от возврата дефекта: сравнения с «1» у GET-параметров быть не должно.
+    'location: нет сравнений $arg_* с 1' => preg_match('/if \(\$arg_[a-z0-9_]+ = 1\)/', $location) !== 1,
+    'location: нет двойного знака (= !=)' => strpos($location, '= != ') === false,
     'location: self-exclusion reset ПОСЛЕ log_block' => strpos($location, 'Self-exclusion reset') > strpos($location, 'Block logging switch'),
     'location: access_log с условием' => has($location, 'access_log /var/log/nginx/webguard-block.log webguard_block if=$webguard_log_block;'),
 ];
