@@ -152,6 +152,12 @@ class NginxSync extends Component
             return $result;
         }
 
+        // Метки в error.log снимаются ДО reload: `nginx -s reload` возвращает
+        // код 0, даже когда конфигурация не применилась, поэтому об успехе
+        // судить по коду возврата нельзя — нужен взгляд в журнал.
+        $errorLog = new NginxErrorLog();
+        $marks    = $errorLog->marks();
+
         $reload = $this->run($reloadCmd);
         $result['success'] = $reload[0];
 
@@ -160,6 +166,23 @@ class NginxSync extends Component
         }
 
         $this->logger->event($reload[0] ? 'SYNC_OK' : 'SYNC_ERROR', 'nginx reload: ' . $reload[1]);
+
+        // Проверяем, не отказался ли рабочий процесс применить конфигурацию.
+        $rejections = $errorLog->rejections(
+            $errorLog->newEntries($marks),
+            [$opts['confPath'], $opts['mapsPath'], $opts['logPath'], $opts['blockHtmlPath']]
+        );
+
+        if ($rejections !== []) {
+            $result['success'] = false;
+
+            foreach ($rejections as $rejection) {
+                $message = 'nginx не применил конфигурацию: ' . $rejection['line']
+                    . ' (' . $rejection['file'] . ')';
+                $result['errors'][] = $message;
+                $this->logger->event('SYNC_ERROR', $message);
+            }
+        }
 
         return $result;
     }

@@ -436,6 +436,9 @@ class DoctorController extends Controller
         // блокировки, причём синхронизация отчитывается об успехе.
         $this->printBlockPageBinding($opts, $problems);
 
+        // Журнал блокировок nginx: почему файл есть, а записей нет.
+        $this->printBlockLogDiagnostics($opts, $problems);
+
         $this->stdout(
             "     exec() для nginx -t/reload: "
             . (NginxSync::execAllowedInCurrentApp() ? "разрешён\n" : "запрещён (только запись файлов)\n"),
@@ -485,6 +488,312 @@ class DoctorController extends Controller
                 Console::FG_YELLOW
             );
         }
+    }
+
+    /**
+     * Диагностика журнала блокировок nginx.
+     *
+     * Отвечает на жалобу «файл журнала создан, но пуст, хотя nginx блокирует».
+     * Все утверждения ниже проверены на настоящем nginx 1.27.4
+     * (стенд: tests/manual/nginx-lab/probe-nginx-log.py).
+     *
+     * 1. Файл создаёт САМ nginx — и при старте рабочего процесса, и при
+     *    `nginx -t`. Файл появляется пустым до первого запроса, поэтому его
+     *    наличие и нулевой размер НЕ доказывают, что записей не было.
+     *    Замер: файла нет → старт рабочего процесса → файл есть, 0 байт.
+     *
+     * 2. `nginx -s reload` возвращает КОД 0, даже когда новый конфиг
+     *    неприменим: `nginx -t` при этом падает (код 1), рабочий процесс
+     *    пишет emerg в error.log и продолжает работать по СТАРОМУ конфигу.
+     *    Отсюда «блокировка работает, а журнал пуст»: блокирует старая
+     *    конфигурация, а строка access_log в новом файле ещё не действует.
+     *    Синхронизация считает такой reload успешным.
+     *
+     * 3. `access_log` открывается РАБОЧИМ процессом. `nginx -t` выполняется
+     *    в CLI (обычно от владельца сайта) и файл создаёт успешно; рабочий
+     *    процесс под nginx/www-data писать в него не может. Тогда в
+     *    error.log появляется отказ CreateFile().
+     *
+     * @param array<string, mixed> $opts
+     * @param string[]             $problems
+     * @return void
+     */
+    protected function printBlockLogDiagnostics(array $opts, array &$problems)
+    {
+        $this->stdout("\n7b. Журнал блокировок nginx\n", Console::FG_YELLOW);
+
+        if (empty($opts['logBlocks'])) {
+            $this->stdout(
+                "     Логирование блокировок выключено (geoblock_sync_log_blocks = 0):\n"
+                . "     в конфиге нет access_log, файл журнала не создаётся.\n",
+                Console::FG_GREY
+            );
+
+            return;
+        }
+
+        $path = (string) $opts['logPath'];
+        $this->line($path !== '', 'geoblock_sync_log_path = ' . var_export($path, true));
+
+        if ($path === '') {
+            $problems[] = 'geoblock_sync_log_path пуст, а логирование блокировок включено: '
+                . 'access_log будет записан без пути. Задайте путь к журналу.';
+
+            return;
+        }
+
+        $dir = dirname($path);
+        $this->line(is_dir($dir), 'каталог журнала: ' . $dir);
+
+        if (!is_file($path)) {
+            $this->stdout(
+                "     Файла журнала ещё нет.\n"
+                . "     Он появится при старте рабочего процесса nginx, при `nginx -t`\n"
+                . "     или при первой же блокировке.\n",
+                Console::FG_GREY
+            );
+
+            return;
+        }
+
+        $size = (int) filesize($path);
+        $this->stdout('     файл существует, размер: ' . $size . " байт\n", Console::FG_GREY);
+
+        if ($size === 0) {
+            $this->stdout(
+                "     ПУСТОЙ ФАЙЛ — САМ ПО СЕБЕ НЕ ПРИЗНАК ПОЛОМКИ.\n"
+                . "     nginx открывает access_log при старте рабочего процесса и при\n"
+                . "     `nginx -t`, то есть файл появляется пустым до первого запроса.\n"
+                . "     Записей может не быть по одной из причин:\n"
+                . "       а) блокировок ещё не было — файл создан при старте nginx;\n"
+                . "       б) рабочий процесс не перечитал конфиг (reload не применён);\n"
+                . "       в) наш location-конфиг не подключён к server{} этого сайта;\n"
+                . "       г) рабочий процесс не может открыть файл по правам.\n",
+                Console::FG_YELLOW
+            );
+        }
+
+        $this->printLogFreshnessHint($path, $opts);
+        $this->printLogPermissionsHint($path);
+        $this->printLogErrorLogHint($path, $problems);
+    }
+
+    /**
+     * Сравнивает время правки конфига и время последней записи в журнал.
+     *
+     * Если конфиг новее журнала, рабочий процесс, скорее всего, ещё работает
+     * по прежней конфигурации: строка access_log в файле есть, но nginx её
+     * не применял. Проверено на nginx 1.27.4, что `nginx -s reload` при
+     * неприменимом конфиге возвращает код 0 и оставляет старый конфиг
+     * действующим — то есть синхронизация может отчитаться об успехе.
+     *
+     * @param string               $path
+     * @param array<string, mixed> $opts
+     * @return void
+     */
+    protected function printLogFreshnessHint($path, array $opts)
+    {
+        $confPath = (string) $opts['confPath'];
+
+        if (!is_file($confPath)) {
+            return;
+        }
+
+        $confTime = (int) @filemtime($confPath);
+        $logTime  = (int) @filemtime($path);
+
+        if ($confTime === 0 || $logTime === 0) {
+            return;
+        }
+
+        $this->stdout(
+            '     конфиг изменён : ' . date('Y-m-d H:i:s', $confTime) . "\n"
+            . '     журнал изменён : ' . date('Y-m-d H:i:s', $logTime) . "\n",
+            Console::FG_GREY
+        );
+
+        if ($confTime > $logTime) {
+            $this->stdout(
+                "     Конфиг НОВЕЕ журнала. Убедитесь, что nginx действительно\n"
+                . "     применил конфигурацию: `nginx -s reload` возвращает код 0 даже\n"
+                . "     тогда, когда новый конфиг не загрузился (проверено на nginx\n"
+                . "     1.27.4) — рабочий процесс пишет отказ в error.log и продолжает\n"
+                . "     работать по СТАРОЙ конфигурации.\n"
+                . "     Проверьте, какой конфиг действует сейчас:\n"
+                . "       nginx -T | grep -n 'access_log'\n"
+                . "       php yii webguard/sync-nginx\n",
+                Console::FG_YELLOW
+            );
+        }
+    }
+
+    /**
+     * Подсказка по правам на файл журнала.
+     *
+     * @param string $path
+     * @return void
+     */
+    protected function printLogPermissionsHint($path)
+    {
+        $perms = @fileperms($path);
+        if ($perms === false) {
+            return;
+        }
+
+        $octal    = substr(sprintf('%o', $perms), -4);
+        $writable = is_writable($path);
+
+        $this->stdout(
+            '     права: ' . $octal . ($writable ? ' (доступен на запись)' : ' (НЕ доступен на запись)') . "\n",
+            Console::FG_GREY
+        );
+
+        if (!$writable) {
+            $this->stdout(
+                "     access_log открывается РАБОЧИМ процессом nginx (nginx/www-data),\n"
+                . "     а не тем пользователем, от которого выполняется синхронизация.\n"
+                . "     Если `nginx -t` идёт от root, файл создаётся root:root 644 —\n"
+                . "     и рабочий процесс писать в него не сможет.\n",
+                Console::FG_YELLOW
+            );
+        }
+    }
+
+    /**
+     * Ищет в error.log nginx отказ открыть наш файл журнала.
+     *
+     * Это самая сильная улика и самая неочевидная. `nginx -t`, который
+     * sync-nginx запускает перед reload, выполняется в CLI — обычно от
+     * владельца сайта, — и файл создаётся успешно. Рабочий же процесс
+     * работает под пользователем nginx/www-data и в чужой файл писать не
+     * может.
+     *
+     * Тогда (проверено на nginx 1.27.4) `nginx -s reload` ВОЗВРАЩАЕТ КОД 0,
+     * рабочий процесс пишет в error.log `CreateFile() ... failed` и
+     * ПРОДОЛЖАЕТ работать по СТАРОМУ конфигу. Со стороны это выглядит ровно
+     * как жалоба владельца: файл журнала создан, блокировка работает, а
+     * записей нет.
+     *
+     * @param string   $path
+     * @param string[] $problems
+     * @return void
+     */
+    protected function printLogErrorLogHint($path, array &$problems)
+    {
+        $matches = [];
+
+        foreach ($this->errorLogCandidates() as $file) {
+            if (!is_file($file) || !is_readable($file)) {
+                continue;
+            }
+
+            $tail = $this->readFileTail($file, 262144);
+            if ($tail === '') {
+                continue;
+            }
+
+            foreach (preg_split('/\r\n|\r|\n/', $tail) as $line) {
+                if ($line === '' || stripos($line, 'failed') === false) {
+                    continue;
+                }
+
+                // Интересуют отказы, связанные с нашим журналом или access_log.
+                if (strpos($line, $path) === false && stripos($line, 'access_log') === false) {
+                    continue;
+                }
+
+                $matches[] = ['file' => $file, 'line' => trim($line)];
+            }
+        }
+
+        if ($matches === []) {
+            return;
+        }
+
+        $this->stdout(
+            "\n     В error.log nginx найдены отказы открыть журнал:\n",
+            Console::FG_RED
+        );
+
+        foreach (array_slice($matches, -5) as $m) {
+            $this->stdout('       ' . $m['line'] . "\n", Console::FG_RED);
+            $this->stdout('       (' . $m['file'] . ")\n", Console::FG_GREY);
+        }
+
+        $this->stdout(
+            "\n     Это объясняет симптом полностью. `nginx -t` создаёт файл от\n"
+            . "     пользователя CLI (владелец сайта или root), а access_log\n"
+            . "     открывает РАБОЧИЙ процесс под nginx/www-data. При этом\n"
+            . "     `nginx -s reload` возвращает код 0 и НЕ переключает конфигурацию:\n"
+            . "     старый процесс продолжает блокировать по прежним правилам,\n"
+            . "     поэтому блокировка «работает», а журнал остаётся пустым.\n"
+            . "     Лечение: перенести журнал туда, где писать может именно рабочий\n"
+            . "     процесс (обычно /var/log/nginx/), либо выдать права группе nginx.\n",
+            Console::FG_YELLOW
+        );
+
+        $problems[] = 'nginx не может открыть журнал блокировок ' . $path
+            . ': в error.log найден отказ. Файл создаётся `nginx -t` от пользователя CLI, '
+            . 'а access_log открывает рабочий процесс под другим пользователем. '
+            . '`nginx -s reload` при этом возвращает код 0 и оставляет СТАРЫЙ конфиг — '
+            . 'блокировка продолжает работать, а записи в журнал не идут. '
+            . 'Перенесите журнал в каталог, доступный рабочему процессу '
+            . '(например /var/log/nginx/), или выдайте права группе nginx.';
+    }
+
+    /**
+     * Типовые места error.log на Plesk и Debian/Ubuntu.
+     *
+     * @return string[]
+     */
+    protected function errorLogCandidates()
+    {
+        $files = [
+            '/var/log/nginx/error.log',
+            '/var/log/nginx/error_log',
+        ];
+
+        foreach ([
+            '/var/log/nginx/*error*.log',
+            '/var/www/vhosts/*/logs/error_log',
+            '/var/www/vhosts/system/*/logs/error_log',
+        ] as $pattern) {
+            $found = @glob($pattern);
+            if (is_array($found)) {
+                $files = array_merge($files, $found);
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * Читает хвост файла: журналы бывают очень большими.
+     *
+     * @param string $file
+     * @param int    $maxBytes
+     * @return string
+     */
+    protected function readFileTail($file, $maxBytes)
+    {
+        $size = @filesize($file);
+        if ($size === false || $size === 0) {
+            return '';
+        }
+
+        $handle = @fopen($file, 'rb');
+        if ($handle === false) {
+            return '';
+        }
+
+        if ($size > $maxBytes) {
+            @fseek($handle, $size - $maxBytes);
+        }
+
+        $data = @stream_get_contents($handle);
+        @fclose($handle);
+
+        return $data === false ? '' : $data;
     }
 
     /**
