@@ -630,6 +630,13 @@ class DoctorController extends Controller
     /**
      * Подсказка по правам на файл журнала.
      *
+     * ВАЖНО про is_writable(): она отвечает от имени ПОЛЬЗОВАТЕЛЯ PHP, а не
+     * рабочего процесса nginx, которому (и только ему) нужно право записи в
+     * access_log. На Plesk это разные пользователи. Поэтому «доступен на
+     * запись» здесь НЕ означает, что nginx сможет писать, и наоборот. Здесь
+     * показывается режим файла и владелец — по ним видно типовую ошибку,
+     * когда `nginx -t` создал файл root:root 644.
+     *
      * @param string $path
      * @return void
      */
@@ -640,23 +647,56 @@ class DoctorController extends Controller
             return;
         }
 
-        $octal    = substr(sprintf('%o', $perms), -4);
-        $writable = is_writable($path);
+        $octal = substr(sprintf('%o', $perms), -4);
+        $owner = @fileowner($path);
+        $group = @filegroup($path);
+
+        $ownerName = $owner !== false && function_exists('posix_getpwuid')
+            ? $this->userName($owner)
+            : ($owner !== false ? (string) $owner : '?');
+        $groupName = $group !== false && function_exists('posix_getgrgid')
+            ? $this->groupName($group)
+            : ($group !== false ? (string) $group : '?');
 
         $this->stdout(
-            '     права: ' . $octal . ($writable ? ' (доступен на запись)' : ' (НЕ доступен на запись)') . "\n",
+            '     права: ' . $octal . ' владелец: ' . $ownerName . ':' . $groupName . "\n",
             Console::FG_GREY
         );
 
-        if (!$writable) {
-            $this->stdout(
-                "     access_log открывается РАБОЧИМ процессом nginx (nginx/www-data),\n"
-                . "     а не тем пользователем, от которого выполняется синхронизация.\n"
-                . "     Если `nginx -t` идёт от root, файл создаётся root:root 644 —\n"
-                . "     и рабочий процесс писать в него не сможет.\n",
-                Console::FG_YELLOW
-            );
-        }
+        $this->stdout(
+            "     Право записи нужно РАБОЧЕМУ процессу nginx (nginx/www-data), а не\n"
+            . "     пользователю PHP и не тому, от кого выполняется синхронизация.\n"
+            . "     Если `nginx -t` запускается от root, файл создаётся root:root 644 —\n"
+            . "     и рабочий процесс писать в него не сможет. Тогда блокировка\n"
+            . "     продолжит работать по СТАРОЙ конфигурации, а журнал останется пустым.\n",
+            Console::FG_GREY
+        );
+    }
+
+    /**
+     * Имя пользователя по uid (если доступен posix).
+     *
+     * @param int $uid
+     * @return string
+     */
+    protected function userName($uid)
+    {
+        $info = @posix_getpwuid($uid);
+
+        return is_array($info) && isset($info['name']) ? (string) $info['name'] : (string) $uid;
+    }
+
+    /**
+     * Имя группы по gid (если доступен posix).
+     *
+     * @param int $gid
+     * @return string
+     */
+    protected function groupName($gid)
+    {
+        $info = @posix_getgrgid($gid);
+
+        return is_array($info) && isset($info['name']) ? (string) $info['name'] : (string) $gid;
     }
 
     /**
