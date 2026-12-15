@@ -100,7 +100,12 @@ class Logger extends Component
     {
         // Информационные события не пишутся в БД (в Joomla-версии так же) —
         // но всегда попадают в штатный лог Yii.
-        Yii::info($event . ': ' . $message, self::LOG_CATEGORY);
+        //
+        // Страна идёт отдельным блоком перед событием: в access-логе nginx
+        // она есть всегда, а в PHP-строке её не было вовсе, и сопоставить
+        // одну и ту же блокировку в двух журналах было нечем. Формат блока
+        // читает LogParser::parsePhpLine().
+        Yii::info($this->prefixCountry() . $event . ': ' . $message, self::LOG_CATEGORY);
 
         if (!$this->enabled || !$this->isLoggable($event)) {
             return;
@@ -139,6 +144,36 @@ class Logger extends Component
         } catch (\Exception $e) {
             Yii::error('WebGuard: не удалось записать событие в журнал: ' . $e->getMessage(), self::LOG_CATEGORY);
         }
+    }
+
+    /**
+     * Готовит блок страны для PHP-строки журнала.
+     *
+     * Формат: 'country=RU ' либо пустая строка, если страна неизвестна.
+     *
+     * Приставка 'country=' нужна, чтобы блок нельзя было спутать с
+     * сообщением: двух букв в квадратных скобках недостаточно, так как
+     * '[NO] …', '[IN] …', '[IT] …' одновременно и коды стран, и обычные
+     * слова. С префиксом формат самоопознаваем и не зависит от контекста.
+     *
+     * Заглушку для неизвестной страны не пишем: парсер и так вернёт
+     * пустое значение, а лишний текст засорял бы каждую строку.
+     *
+     * @return string
+     */
+    protected function prefixCountry()
+    {
+        if ($this->context === null) {
+            return '';
+        }
+
+        $country = strtoupper($this->context->countryCode());
+
+        if (strlen($country) !== 2 || !ctype_alpha($country)) {
+            return '';
+        }
+
+        return 'country=' . $country . ' ';
     }
 
     /**

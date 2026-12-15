@@ -102,6 +102,17 @@ class LogParser
             }
         }
 
+        // Необязательный блок страны перед событием: 'country=RU BOT_WHOIS_EMPTY: …'.
+        // Пишется Logger::prefixCountry().
+        //
+        // Приставка обязательна: по одним лишь двум буквам блок неотличим
+        // от сообщения — '[NO] …' или '[IN] …' это и код страны, и слово.
+        // Строки старого формата (без блока) разбираются как раньше.
+        if (preg_match('/^country=([A-Za-z]{2})\s+/', $rest, $c)) {
+            $entry->country = strtoupper($c[1]);
+            $rest = substr($rest, strlen($c[0]));
+        }
+
         $entry->message = $rest;
         $this->extractEvent($entry);
         $entry->seal();
