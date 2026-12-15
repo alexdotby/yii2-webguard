@@ -113,6 +113,7 @@ class LogAnalyzer
             'timeRange' => ['from' => null, 'to' => null],
             'timezoneSuspects' => [],
             'repeatedBlocks' => [],
+            'blockedClients' => [],
             'unknownEvents' => [],
             'whitelistOutsiders' => [],
             'errors' => 0,
@@ -219,6 +220,7 @@ class LogAnalyzer
             if ($this->isBlocked($entry)) {
                 $report['verdicts']['blocked']++;
                 $this->bump($report['repeatedBlocks'], $entry->ip);
+                $this->collectBlocked($report['blockedClients'], $entry);
             }
 
             if ($entry->level === 'error') {
@@ -286,6 +288,16 @@ class LogAnalyzer
             }
         );
         arsort($report['repeatedBlocks']);
+
+        // Сводная таблица блокировок: сперва чаще блокируемые, при равенстве —
+        // по IP, чтобы порядок не «прыгал» между запусками.
+        usort($report['blockedClients'], function ($a, $b) {
+            if ($a['count'] === $b['count']) {
+                return strcmp($a['ip'], $b['ip']);
+            }
+
+            return $b['count'] - $a['count'];
+        });
 
         $report['uniqueIp'] = array_keys($report['uniqueIp']);
         $report['uniqueBot'] = array_keys($report['uniqueBot']);
@@ -375,6 +387,121 @@ class LogAnalyzer
         }
 
         return $event === 'BLOCK' || $event === 'DRYRUN_BLOCK';
+    }
+
+    /**
+     * Копит блокировки по IP для сводной таблицы.
+     *
+     * Ключ — IP, поэтому один клиент даёт одну строку независимо от числа
+     * запросов. Причины собираются множеством: один и тот же IP может быть
+     * заблокирован и по чёрному списку, и как фейк-бот.
+     *
+     * @param array<string, array<string, mixed>> $target
+     * @param LogEntry                            $entry
+     * @return void
+     */
+    protected function collectBlocked(array &$target, LogEntry $entry)
+    {
+        $ip = $entry->ip !== '' ? $entry->ip : '--';
+
+        if (!isset($target[$ip])) {
+            $target[$ip] = [
+                'ip' => $ip,
+                'bot' => '',
+                'country' => '',
+                'count' => 0,
+                'reasons' => [],
+                'first' => null,
+                'last' => null,
+                'status' => 0,
+            ];
+        }
+
+        $row = &$target[$ip];
+
+        $row['count']++;
+
+        if ($reason = $this->blockReason($entry->event)) {
+            $this->bump($row['reasons'], $reason);
+        }
+
+        // Клиент — имя из User-Agent; у скриптов это curl/wget, и путать их
+        // с ботами не надо, поэтому колонка так и названа.
+        if ($row['bot'] === '' && $entry->bot !== '') {
+            $row['bot'] = $entry->bot;
+        }
+
+        if ($row['country'] === '' && $entry->country !== '') {
+            $row['country'] = $entry->country;
+        }
+
+        if ($entry->status > 0) {
+            $row['status'] = $entry->status;
+        }
+
+        if ($entry->time !== null) {
+            if ($row['first'] === null || $entry->time < $row['first']) {
+                $row['first'] = $entry->time;
+            }
+
+            if ($row['last'] === null || $entry->time > $row['last']) {
+                $row['last'] = $entry->time;
+            }
+        }
+
+        unset($row);
+    }
+
+    /**
+     * Приводит код события к человекочитаемой причине блокировки.
+     *
+     * GEOBLOCK_BY означает «заблокирован по стране BY», а не «код BY»,
+     * поэтому код страны из имени события выносится в отдельную причину.
+     *
+     * @param string $event
+     * @return string
+     */
+    protected function blockReason($event)
+    {
+        if ($event === '') {
+            return '';
+        }
+
+        // GEOBLOCK_MISSING — отсутствие страны, отдельный случай.
+        if ($event === 'GEOBLOCK_MISSING') {
+            return 'геоблок: страна не определена';
+        }
+
+        if (strncmp($event, 'GEOBLOCK_', 9) === 0) {
+            return 'геоблок: страна ' . substr($event, 9);
+        }
+
+        if (strncmp($event, 'FAKEBOT_', 8) === 0) {
+            return 'поддельный бот: ' . strtolower(substr($event, 8));
+        }
+
+        if (strncmp($event, 'BLACKLIST', 9) === 0) {
+            return $event === 'BLACKLIST'
+                ? 'чёрный список'
+                : 'чёрный список (' . strtolower(substr($event, 10)) . ')';
+        }
+
+        if ($event === 'DRYRUN_BLOCK') {
+            return 'dry-run: блокировка не выполнена';
+        }
+
+        // Из access-лога nginx: причина не детализируется, видно только
+        // решение — 403 от nginx. Для точной причины нужен PHP-лог.
+        if ($event === 'NGINX_BLOCK') {
+            return 'nginx отдал 403 (причина в PHP-логе)';
+        }
+
+        if ($event === 'BLOCK') {
+            return 'блокировка';
+        }
+
+        // Прочие коды, попавшие в блокировки (например, статус 403 без кода).
+        return $event;
     }
 
     /**

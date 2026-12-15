@@ -183,6 +183,7 @@ class LogController extends Controller
         $this->printEvents($report);
         $this->printBots($report);
         $this->printIps($report);
+        $this->printBlocked($report);
         $this->printSubnets($report);
 
         if ($this->verbose) {
@@ -565,12 +566,78 @@ class LogController extends Controller
     }
 
     /**
+     * Печатает сводную таблицу блокировок: IP, клиент, причина.
+     *
+     * Строка на IP, а не на событие: один клиент может быть заблокирован
+     * несколько раз и по разным причинам — так виднее, кого блокируем чаще.
+     *
+     * @param array<string, mixed> $report
+     * @return void
+     */
+    protected function printBlocked(array $report)
+    {
+        $this->section('5. Заблокированные клиенты');
+
+        $rows = $report['blockedClients'];
+
+        if ($rows === []) {
+            $this->stdout("  блокировок нет\n", Console::FG_GREY);
+
+            return;
+        }
+
+        $table = [];
+        $shown = 0;
+
+        foreach ($rows as $row) {
+            if ($shown >= $this->top) {
+                break;
+            }
+
+            $reasons = [];
+
+            foreach ($row['reasons'] as $reason => $count) {
+                $reasons[] = $count > 1 ? $reason . ' ×' . $count : $reason;
+            }
+
+            $table[] = [
+                $row['ip'],
+                $row['bot'] !== '' ? $row['bot'] : '—',
+                $row['country'] !== '' ? $row['country'] : '—',
+                (string) $row['count'],
+                implode('; ', $reasons),
+            ];
+
+            $shown++;
+        }
+
+        $this->table(['IP', 'Клиент (UA)', 'Страна', 'Блокировок', 'Причина'], $table);
+
+        $total = count($rows);
+
+        if ($total > $shown) {
+            $this->stdout(sprintf(
+                "  … ещё %d IP (показано %d из %d, увеличьте --top)\n",
+                $total - $shown,
+                $shown,
+                $total
+            ), Console::FG_GREY);
+        }
+
+        $this->stdout(
+            "\n  Причина — код события, объяснённый словами. Клиент — имя из\n"
+            . "  User-Agent: curl и wget здесь означают скрипт, а не бота.\n",
+            Console::FG_GREY
+        );
+    }
+
+    /**
      * @param array<string, mixed> $report
      * @return void
      */
     protected function printSubnets(array $report)
     {
-        $this->section('5. Подсети (кандидаты для range=)');
+        $this->section('6. Подсети (кандидаты для range=)');
 
         if ($report['subnets'] === []) {
             $this->stdout("  нет IPv4-адресов\n", Console::FG_GREY);
@@ -592,7 +659,7 @@ class LogController extends Controller
      */
     protected function printHours(array $report)
     {
-        $this->section('6. Распределение по часам');
+        $this->section('7. Распределение по часам');
 
         if ($report['byHour'] === []) {
             $this->stdout("  нет данных о времени\n", Console::FG_GREY);
@@ -619,7 +686,7 @@ class LogController extends Controller
             return;
         }
 
-        $this->section('7. Страны (geoip, только nginx/БД)');
+        $this->section('8. Страны (geoip, только nginx/БД)');
 
         $rows = [];
 
@@ -638,7 +705,7 @@ class LogController extends Controller
      */
     protected function printAnomalies(array $report)
     {
-        $this->section('8. Аномалии');
+        $this->section('9. Аномалии');
 
         $found = false;
 
