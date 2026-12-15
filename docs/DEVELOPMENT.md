@@ -86,7 +86,7 @@ yii2-webguard/
 эту категорию, она не переопределяется.
 
 ```php
-echo Yii::t('alexdotby/webguard', 'Или подтвердите, что вы не робот:');
+echo Yii::t('alexdotby/webguard', 'Доступ ограничен.');
 ```
 
 Добавление языка — файл `src/messages/<lang>/alexdotby/webguard.php`

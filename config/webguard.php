@@ -47,47 +47,47 @@ HTML;
 
 $knownBots = <<<'BOTS'
 360spider:360.cn,so.com
-adidxbot:search.msn.com,bing.com
-amazonbot:amazon.com
-apis-google:googlebot.com,google.com
+adidxbot:search.msn.com,bing.com;owner=microsoft|msft|bing
+amazonbot:amazon.com;owner=amazon|aws|at-88-z
+apis-google:googlebot.com,google.com;owner=google|gogl
 applebot:apple.com
 archive.org_bot:archive.org
 baiduspider:baidu.com,baidu.jp
-bingbot:search.msn.com,bing.com
-bingpreview:search.msn.com,bing.com
+bingbot:search.msn.com,bing.com;owner=microsoft|msft|bing
+bingpreview:search.msn.com,bing.com;owner=microsoft|msft|bing
 bitlybot:bit.ly
 bytespider:bytedance.com
 ccbot:commoncrawl.org
-chatgpt-user:openai.com
+chatgpt-user:openai.com;owner=openai|open ai|amazon|microsoft
 claudebot:anthropic.com
 coccocbot:coccoc.com
 daumoa:daum.net
 discordbot:discord.com
 duckduckbot:duckduckgo.com
-duplexweb-google:googlebot.com,google.com
+duplexweb-google:googlebot.com,google.com;owner=google|gogl
 embedly:embed.ly
 exabot:exalead.com
-feedfetcher-google:googlebot.com,google.com
+feedfetcher-google:googlebot.com,google.com;owner=google|gogl
 ips/1.0:microsoft.com
-google-inspectiontool:googlebot.com,google.com
-google-read-aloud:googlebot.com,google.com
-googlebot:googlebot.com,google.com
-googleimageproxy:googlebot.com,google.com
-googleother:googlebot.com,google.com
-gptbot:openai.com
+google-inspectiontool:googlebot.com,google.com;owner=google|gogl
+google-read-aloud:googlebot.com,google.com;owner=google|gogl
+googlebot:googlebot.com,google.com;owner=google|gogl
+googleimageproxy:googlebot.com,google.com;owner=google|gogl
+googleother:googlebot.com,google.com;owner=google|gogl
+gptbot:openai.com;owner=openai|open ai|amazon|microsoft
 ia_archiver:archive.org
 letsencrypt.org:letsencrypt.org
 linkedinbot:linkedin.com
 mail.ru_bot:mail.ru
-mediapartners-google:googlebot.com,google.com
-meta-externalagent:facebook.com,fb.com,meta.com
-meta-externalfetcher:facebook.com,fb.com,meta.com
-meta-webindexer:meta.com,facebook.com,fb.com
-microsoftpreview:search.msn.com,bing.com
+mediapartners-google:googlebot.com,google.com;owner=google|gogl
+meta-externalagent:facebook.com,fb.com,meta.com;owner=meta platforms|facebook|fb-block;range=57.141.6.0/24
+meta-externalfetcher:facebook.com,fb.com,meta.com;owner=meta platforms|facebook|fb-block;range=57.141.6.0/24
+meta-webindexer:meta.com,facebook.com,fb.com;owner=meta platforms|facebook|fb-block;range=57.141.6.0/24
+microsoftpreview:search.msn.com,bing.com;owner=microsoft|msft|bing
 mojeekbot:mojeek.com
-oai-searchbot:openai.com
+oai-searchbot:openai.com;owner=openai|open ai|amazon|microsoft
 openai:microsoft.com
-perplexitybot:perplexity.ai
+perplexitybot:perplexity.ai;owner=perplexity|amazon
 petalbot:petalsearch.com,huawei.com
 pinterestbot:pinterest.com
 qwantify:qwant.com
@@ -99,14 +99,14 @@ slack-imgproxy:slack.com
 slackbot-linkexpanding:slack.com
 slurp:yahoo.com,crawl.yahoo.net
 sogou:sogou.com
-storebot-google:googlebot.com,google.com
+storebot-google:googlebot.com,google.com;owner=google|gogl
 telegrambot:telegram.org
 viber:viber.com
 vkshare:vk.com,vk.ru,di-net.ru
 whatsapp:whatsapp.com,facebook.com,fb.com
 yandexaccessibilitybot:yandex.ru,yandex.com,yandex.net
 yandexblogs:yandex.ru,yandex.com,yandex.net
-yandexbot:yandex.ru,yandex.com,yandex.net
+yandexbot:yandex.ru,yandex.com,yandex.net;owner=yandex
 yandexfavicons:yandex.ru,yandex.com,yandex.net
 yandeximageresizer:yandex.ru,yandex.com,yandex.net
 yandeximages:yandex.ru,yandex.com,yandex.net

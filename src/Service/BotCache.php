@@ -43,8 +43,16 @@ class BotCache extends Component
     /** @var int TTL отрицательного ответа */
     public $negativeTtl = 300;
 
-    /** @var int TTL ответа «WHOIS недоступен» */
-    public $unknownTtl = 60;
+    /**
+     * @var int TTL ответа «WHOIS недоступен».
+     *
+     * 60 секунд здесь означало, что при недоступном whois проверка
+     * повторяется практически на каждом запросе робота: обход сайта
+     * роботом с одним и тем же IP давал новую пару DNS+WHOIS-попыток
+     * каждую минуту. Час — компромисс: не держим неверный вердикт
+     * слишком долго и не устраиваем шторм запросов.
+     */
+    public $unknownTtl = 3600;
 
     /**
      * Читает состояние проверки бота.
@@ -144,14 +152,24 @@ class BotCache extends Component
     }
 
     /**
-     * Ключ кэша для пары IP + имя бота.
+     * Ключ кэша по паре IP + имя бота.
      *
-     * @param string $ip
-     * @param string $botName
+     * Имя бота обязано входить в ключ: вердикт «этот IP не принадлежит
+     * этому боту» описывает ПАРУ, а не IP. При ключе только по IP запись,
+     * полученная для поддельного Googlebot, блокировала бы и настоящего
+     * робота, пришедшего с того же IP под своим именем, — например,
+     * Perplexity на том же хосте AWS.
+     *
+     * От шторма повторных проверок защищает не ключ, а unknownTtl: без
+     * данных whois вердикт теперь держится час, поэтому обход сайта с
+     * одного IP не порождает пару DNS+WHOIS на каждый запрос.
+     *
+     * @param string      $ip
+     * @param string|null $botName
      * @return string
      */
-    protected function key($ip, $botName)
+    protected function key($ip, $botName = null)
     {
-        return $this->prefix . md5($ip . '|' . $botName);
+        return $this->prefix . md5($ip . '|' . ($botName === null ? '' : $botName));
     }
 }

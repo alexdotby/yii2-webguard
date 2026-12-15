@@ -223,6 +223,11 @@ class SettingsForm extends Model
     /**
      * Проверяет формат списка известных ботов.
      *
+     * Ожидается «ИмяБота:домен1,домен2[;owner=слово1|слово2][;range=CIDR]».
+     * Необязательные части проверяются отдельно: без этого `range=` с
+     * CIDR или опечатка в `owner=` сохранялись бы молча, а робот потом
+     * просто не опознавался.
+     *
      * @param string $attribute
      * @return void
      */
@@ -252,7 +257,90 @@ class SettingsForm extends Model
 
                 return;
             }
+
+            // Хвост после ';' — необязательные части owner=/range=.
+            $chunks = explode(';', $parts[1]);
+            $domains = trim(array_shift($chunks));
+
+            foreach ($chunks as $chunk) {
+                $chunk = trim($chunk);
+
+                if ($chunk === '') {
+                    continue;
+                }
+
+                if (strncmp($chunk, 'owner=', 6) === 0) {
+                    if (trim(substr($chunk, 6)) === '') {
+                        $this->addError($attribute, 'Пустой список владельцев в «owner=»: ' . $line);
+
+                        return;
+                    }
+
+                    continue;
+                }
+
+                if (strncmp($chunk, 'range=', 6) === 0) {
+                    if (!$this->hasValidRanges(substr($chunk, 6))) {
+                        $this->addError($attribute, 'Некорректный IP/CIDR в «range=»: ' . $line);
+
+                        return;
+                    }
+
+                    continue;
+                }
+
+                $this->addError($attribute, 'Неизвестная часть «' . $chunk . '» (ожидается owner= или range=): ' . $line);
+
+                return;
+            }
+
+            // Доменов может не быть, если робот задан только сетью.
+            if ($domains === '' && count($chunks) === 0) {
+                $this->addError($attribute, 'Не указаны ни домены, ни owner=/range=: ' . $line);
+
+                return;
+            }
         }
+    }
+
+    /**
+     * Проверяет список CIDR/адресов из части range=.
+     *
+     * @param string $raw
+     * @return bool
+     */
+    protected function hasValidRanges($raw)
+    {
+        $items = explode(',', $raw);
+        $seen  = 0;
+
+        foreach ($items as $item) {
+            $item = trim($item);
+
+            if ($item === '') {
+                continue;
+            }
+
+            $ip = $item;
+
+            if (strpos($item, '/') !== false) {
+                $pair = explode('/', $item, 2);
+                $ip     = $pair[0];
+                $mask   = $pair[1];
+
+                if ($mask === '' || !ctype_digit($mask) || (int) $mask > 32) {
+                    return false;
+                }
+            }
+
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                return false;
+            }
+
+            $seen++;
+        }
+
+        return $seen > 0;
     }
 
     /**

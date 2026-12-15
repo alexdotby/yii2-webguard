@@ -122,7 +122,13 @@ $this->params['breadcrumbs'][] = $this->title;
             <?= $active->field($form, 'botdetect_enabled')->checkbox() ?>
             <?= $active->field($form, 'botdetect_dns_verify')->checkbox() ?>
             <?= $active->field($form, 'botdetect_whois_fallback')->checkbox() ?>
-            <?= $active->field($form, 'botdetect_known_bots')->textarea(['rows' => 12]) ?>
+            <?= $active->field($form, 'botdetect_known_bots')->textarea(['rows' => 12])->hint(
+                'По одному роботу в строке: «ИмяБота:домен1,домен2». '
+                . 'Дополнительно можно указать владельца сети и диапазон IP: '
+                . '«ИмяБота:домен;owner=слово1|слово2;range=1.2.3.0/24». '
+                . 'owner= сравнивается с названием организации в WHOIS (когда обратная зона не подтверждается), '
+                . 'range= пропускает робота без проверок DNS/WHOIS.'
+            ) ?>
             <?= $active->field($form, 'botdetect_country_bypass')->textarea(['rows' => 3]) ?>
         </div>
     </div>

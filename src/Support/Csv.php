@@ -64,13 +64,22 @@ final class Csv
      * Разбирает параметр botdetect_known_bots.
      *
      * Формат строки:
-     *   Googlebot:googlebot.com,google.com
-     *   YandexBot:yandex.ru,yandex.com,yandex.net
+     *   Имя:домен1,домен2[;owner=слово1|слово2][;range=CIDR1,CIDR2]
      *
-     * Строки без ':' или с пустым именем/доменами игнорируются.
+     * Например:
+     *   Googlebot:googlebot.com,google.com;owner=google|gogl;range=66.249.64.0/19
+     *   Meta:fb.com;owner=meta platforms|facebook|fb-block;range=57.141.6.0/24
+     *
+     * Домены нужны для обратного DNS, owner — слова-владельцы для WHOIS,
+     * range — сети робота (нужны тем, у кого нет обратной зоны: проверка
+     * по PTR для них не срабатывает никогда). Необязательные части
+     * попадают в тот же массив значений: разбирать их — дело
+     * BotMatcher::domainsOf()/ownersOf()/rangesOf().
+     *
+     * Строки без ':' или с пустым именем игнорируются.
      *
      * @param string|null $raw
-     * @return array<string, string[]> [имя_бота => [домен, ...]]
+     * @return array<string, string[]> [имя_бота => [значение, ...]]
      */
     public static function knownBots($raw)
     {
@@ -82,14 +91,37 @@ final class Csv
                 continue;
             }
 
-            $name    = trim(substr($line, 0, $colonPos));
-            $domains = trim(substr($line, $colonPos + 1));
+            $name  = trim(substr($line, 0, $colonPos));
+            $value = trim(substr($line, $colonPos + 1));
 
-            if ($name === '' || $domains === '') {
+            if ($name === '' || $value === '') {
                 continue;
             }
 
-            $bots[$name] = self::parse($domains);
+            // ';' отделяет необязательные части от списка доменов.
+            // Разделитель ';' выбран потому, что ',' занята внутри
+            // списков, а '|' — внутри owner.
+            $parts = explode(';', $value);
+
+            $domains = self::parse(array_shift($parts));
+            $values  = $domains;
+
+            foreach ($parts as $part) {
+                $part = trim($part);
+
+                if ($part !== '') {
+                    $values[] = $part;
+                }
+            }
+
+            // Строка без единого домена, но с owner/range тоже осмысленна
+            // (робот опознаётся только по сети), поэтому проверяем итог,
+            // а не исходный список.
+            if ($values === []) {
+                continue;
+            }
+
+            $bots[$name] = $values;
         }
 
         return $bots;

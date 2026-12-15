@@ -92,7 +92,7 @@ class BotdetectGuard extends BaseGuard
             return false;
         }
 
-        if ($this->verifyBotIp($ctx, $matchedBot, BotMatcher::domainsOf($matchedBot, $knownBots))) {
+        if ($this->verifyBotIp($ctx, $matchedBot, BotMatcher::domainsOf($matchedBot, $knownBots), BotMatcher::ownersOf($matchedBot, $knownBots), BotMatcher::rangesOf($matchedBot, $knownBots))) {
             return false;
         }
 
@@ -118,15 +118,28 @@ class BotdetectGuard extends BaseGuard
      * @param RequestContext $ctx
      * @param string         $botName
      * @param string[]       $allowedDomains
+     * @param string[]       $allowedOwners Слова-владельцы для WHOIS-этапа
+     * @param string[]       $allowedRanges IP/CIDR-диапазоны бота
      * @return bool true — бот легитимен
      */
-    protected function verifyBotIp(RequestContext $ctx, $botName, array $allowedDomains)
+    protected function verifyBotIp(RequestContext $ctx, $botName, array $allowedDomains, array $allowedOwners = [], array $allowedRanges = [])
     {
         $state = $this->cache->get($ctx->getIp(), $botName);
 
         if ($state !== null) {
             // STATE_FAKE — подтверждённый фейк в рамках TTL, остальные — пропуск.
             return $state !== BotCache::STATE_FAKE;
+        }
+
+        // Этап 0: IP/CIDR из белого списка (для роботов без обратной зоны).
+        if (BotMatcher::ipInRanges($ctx->getIp(), $allowedRanges)) {
+            $this->logger->event(
+                'BOT_RANGE_OK',
+                'Bot ' . $botName . ' matched configured IP range: ' . $ctx->getIp()
+            );
+            $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_VALID);
+
+            return true;
         }
 
         // Этап 1: Reverse DNS + Forward DNS.
@@ -136,9 +149,18 @@ class BotdetectGuard extends BaseGuard
             return true;
         }
 
+        // Причина отказа DNS видна только в журнале: без этой записи
+        // обратные зоны не попадали в лог вообще, и «робот заблокирован»
+        // выглядело как беспричинное событие.
+        $this->logger->event(
+            'BOT_DNS_FAIL',
+            'DNS check failed for ' . $botName . ' IP: ' . $ctx->getIp()
+            . ' (PTR/forward mismatch or missing PTR)'
+        );
+
         // Этап 2: WHOIS-фолбэк.
         if ($this->settings->bool('botdetect_whois_fallback', true)) {
-            $result = $this->verifier->whoisVerify($ctx->getIp(), $allowedDomains);
+            $result = $this->verifier->whoisVerify($ctx->getIp(), $allowedDomains, $allowedOwners);
 
             if ($result === true) {
                 $this->logger->event('BOT_WHOIS_OK', 'Bot passed WHOIS fallback: ' . $botName);
@@ -148,15 +170,22 @@ class BotdetectGuard extends BaseGuard
             }
 
             if ($result === null) {
-                // WHOIS недоступен — пропускаем с коротким TTL.
+                // Не подтверждён, но и не опровергнут: WHOIS недоступен
+                // либо данных о владельце недостаточно. Пропускаем.
                 $this->logger->event(
                     'BOT_WHOIS_EMPTY',
-                    'WHOIS unavailable for ' . $botName . ' IP: ' . $ctx->getIp() . ' — allowed (cached 60s)'
+                    'WHOIS inconclusive for ' . $botName . ' IP: ' . $ctx->getIp() . ' — allowed (cached)'
                 );
                 $this->cache->set($ctx->getIp(), $botName, BotCache::STATE_UNKNOWN);
 
                 return true;
             }
+
+            // $result === false — сеть принадлежит другому оператору.
+            $this->logger->event(
+                'BOT_WHOIS_FOREIGN',
+                'Fake bot ' . $botName . ': IP ' . $ctx->getIp() . ' belongs to another operator — blocked'
+            );
         }
 
         // Обе проверки провалены — фейк.
