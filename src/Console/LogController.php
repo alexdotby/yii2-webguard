@@ -496,7 +496,7 @@ class LogController extends Controller
 
         if ($withFailures !== []) {
             $this->stdout(
-                "\n  Провалы/неопределённые проверки ботов (кандидаты на owner=/range=):\n",
+                "\n  Проверки ботов, требующие внимания эксперта:\n",
                 Console::FG_YELLOW
             );
 
@@ -509,6 +509,25 @@ class LogController extends Controller
 
                 $this->stdout(sprintf("    %-24s %s\n", $bot, implode(', ', $parts)));
             }
+
+            // BOT_DNS_FAIL и BOT_WHOIS_EMPTY называют ПРИЧИНУ, но не являются
+            // приговором: запись DNS_FAIL идёт всегда перед WHOIS, а EMPTY
+            // завершает проверку пропуском. Блокирует только FOREIGN.
+            $this->stdout(
+                "\n  Это причины, а не приговоры. Блокирует только\n"
+                . "  BOT_WHOIS_FOREIGN (владелец сети — другой оператор).\n"
+                . "\n"
+                . "  BOT_DNS_FAIL   — PTR не подтвердил имя бота. Пишется\n"
+                . "                   ВСЕГДА перед WHOIS и сам по себе ничего\n"
+                . "                   не решает: у него есть продолжение.\n"
+                . "  BOT_WHOIS_EMPTY — WHOIS не дал данных: «решить нельзя»,\n"
+                . "                   запрос ПРОПУЩЕН (в сообщении allowed).\n"
+                . "\n"
+                . "  Пара BOT_DNS_FAIL -> BOT_WHOIS_EMPTY — это одна проверка\n"
+                . "  (PTR не сошёлся, WHOIS промолчал), а не две блокировки.\n"
+                . "  Обратный порядок невозможен: после EMPTY проверка выходит.\n",
+                Console::FG_GREY
+            );
         }
     }
 
