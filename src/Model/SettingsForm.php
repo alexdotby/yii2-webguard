@@ -157,7 +157,8 @@ class SettingsForm extends Model
             // Списки IP/CIDR — построчная проверка
             [['wl_ip_list', 'bl_ip_list'], 'validateIpList'],
 
-            // Список ботов — формат ИмяБота:домен1,домен2
+            // Список ботов — формат
+            // ИмяБота:домен1,домен2[;owner=токен1|токен2][;range=CIDR,CIDR]
             [['botdetect_known_bots'], 'validateKnownBots'],
 
             // Ключи капчи обязательны при включённой капче

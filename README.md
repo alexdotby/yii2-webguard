@@ -544,6 +544,42 @@ php yii webguard/clean/flush-bot-cache       # только кэш провер�
 ⚠️ `flush-bot-cache` **не** сбрасывает кэш настроек. Если правили `params`
 и значение не применилось — нужен `webguard/clean --cache-only`.
 
+### 5.1. Разбор журналов: `webguard/log`
+
+Команда читает журналы WebGuard и показывает, что в них происходит: кто
+стучится, каких ботов нет в `knownBots`, кому и почему выдан белый список.
+Разбор **только читает** — ни файлы, ни БД не меняются.
+
+```bash
+php yii webguard/log @runtime/logs/app.log
+php yii webguard/log @runtime/logs/app.log --nginx=/var/log/nginx/webguard-block.log --verbose
+php yii webguard/log --db --from="2026-12-15 00:00:00" --top=10
+php yii webguard/log app.log --event=BOT_ --ip=57.141.6.36 --show
+php yii webguard/log app.log --suggest          # строки для knownBots
+```
+
+Три источника (`PHP-лог`, `--nginx=PATH`, `--db`) можно указывать вместе —
+записи объединяются; из файла по умолчанию берутся только строки WebGuard.
+
+⚠️ Базовые разделы (сводка, события, клиенты, топ IP, подсети) видны
+всегда, а **часы, страны и раздел «Аномалии» — только с `--verbose`**.
+
+На что смотреть в первую очередь:
+
+* **`BOT_WHOIS_FOREIGN`** — владелец чужой, это подделка бота;
+  **`BOT_WHOIS_EMPTY`** — «данных нет», запрос пропускается, это не ошибка;
+* **расхождение часовых поясов** PHP и nginx — проверка зависит от пояса
+  запуска команды (см. документ ниже);
+* **белый список, выданный не-ботам** — обычно подделка реферера.
+
+⚠️ В разделе «Клиенты из User-Agent» значение `curl` или `wget` — это **не
+бот**, а первый токен строки UA. Такие имена в `knownBots` вписывать
+нельзя: белый список строится по имени бота, а UA подделывается.
+
+Полное руководство: **[docs/LOG-ANALYSIS.md](docs/LOG-ANALYSIS.md)** —
+фильтры, разбор аномалий, подбор `range=`/`owner=`, ограничения и типовые
+сценарии.
+
 ### Как nginx пропускает посетителя после капчи
 
 Виджет SmartCaptcha после успешной проверки делает переход на
@@ -859,6 +895,7 @@ php yii webguard/doctor
 
 | Файл | Содержание |
 |---|---|
+| [docs/LOG-ANALYSIS.md](docs/LOG-ANALYSIS.md) | команда `webguard/log`: разбор журналов, аномалии, подбор `knownBots` |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | типовые ошибки: `Unknown command`, 403 в админке, «Синхронизация выключена», настройки не применяются |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | структура, контракт guard'а, i18n, совместимость с PHP 7.1, тесты, отличия от Joomla |
 
