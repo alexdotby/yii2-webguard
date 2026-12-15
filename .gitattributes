@@ -1,0 +1,8 @@
+# Файлы, исключаемые из dist-архива Composer (composer install --prefer-dist).
+# Уменьшает размер пакета у потребителей: тесты и служебные файлы им не нужны.
+
+/tests            export-ignore
+/.gitattributes   export-ignore
+/.gitignore       export-ignore
+/phpunit.xml.dist export-ignore
+/.php_cs          export-ignore
