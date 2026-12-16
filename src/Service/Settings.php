@@ -356,11 +356,56 @@ class Settings extends Component
     /**
      * Ключ кэша оверрайдов, зависящий от defaults (включая params).
      *
+     * serialize() здесь непригоден: в настройках могут лежать замыкания
+     * (custom_rules_callbacks), а попытка их сериализовать бросает
+     * «Serialization of 'Closure' is not allowed» и роняет команду.
+     * Поэтому значения нормализуются: замыкания заменяются меткой,
+     * зависящей от места объявления, — ключ остаётся стабильным между
+     * запросами и меняется, если правило переписали.
+     *
      * @return string
      */
     public function overridesCacheKey()
     {
-        return self::LEGACY_OVERRIDES_CACHE_KEY . ':' . md5(serialize($this->defaults));
+        return self::LEGACY_OVERRIDES_CACHE_KEY . ':' . md5($this->fingerprint($this->defaults));
+    }
+
+    /**
+     * Строит отпечаток настроек, устойчивый к несериализуемым значениям.
+     *
+     * @param mixed $value
+     * @return string
+     */
+    protected function fingerprint($value)
+    {
+        if (is_array($value)) {
+            $parts = [];
+
+            foreach ($value as $key => $item) {
+                $parts[] = $key . '=' . $this->fingerprint($item);
+            }
+
+            return '[' . implode(',', $parts) . ']';
+        }
+
+        if ($value instanceof \Closure) {
+            // Файл и строка объявления отличают одно правило от другого.
+            // Содержимое замыкания прочитать нельзя, но при правке файла
+            // обычно меняется и строка — этого достаточно для инвалидации.
+            $ref = new \ReflectionFunction($value);
+
+            return 'closure:' . $ref->getFileName() . ':' . $ref->getStartLine();
+        }
+
+        if (is_object($value)) {
+            return 'object:' . get_class($value);
+        }
+
+        if (is_scalar($value) || $value === null) {
+            return var_export($value, true);
+        }
+
+        return gettype($value);
     }
 
     /**
