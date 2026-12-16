@@ -382,6 +382,13 @@ class LogAnalyzer
             return true;
         }
 
+        // Кастомные правила из конфига: действие block даёт CUSTOM_<ИМЯ>.
+        // Правила с action=log тоже пишут CUSTOM_*, но блокировкой не
+        // являются — их видно по сообщению «log only».
+        if (strncmp($event, 'CUSTOM_', 7) === 0) {
+            return strpos($entry->message, 'log only') === false;
+        }
+
         if (strncmp($event, 'GEOBLOCK_', 9) === 0) {
             return true;
         }
@@ -478,6 +485,10 @@ class LogAnalyzer
 
         if (strncmp($event, 'FAKEBOT_', 8) === 0) {
             return 'поддельный бот: ' . strtolower(substr($event, 8));
+        }
+
+        if (strncmp($event, 'CUSTOM_', 7) === 0) {
+            return 'своё правило: ' . strtolower(substr($event, 7));
         }
 
         if (strncmp($event, 'BLACKLIST', 9) === 0) {

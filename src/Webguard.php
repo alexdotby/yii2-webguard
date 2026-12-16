@@ -33,6 +33,7 @@ use alexdotby\webguard\Dto\RequestContext;
 use alexdotby\webguard\Factory\ContextFactory;
 use alexdotby\webguard\Guard\BlacklistGuard;
 use alexdotby\webguard\Guard\BotdetectGuard;
+use alexdotby\webguard\Guard\CustomRuleGuard;
 use alexdotby\webguard\Guard\GeoblockGuard;
 use alexdotby\webguard\Guard\WhitelistGuard;
 use alexdotby\webguard\Service\Blocker;
@@ -371,6 +372,16 @@ class Webguard extends Component implements BootstrapInterface
             );
         });
 
+        $register(CustomRuleGuard::class, function () {
+            return new CustomRuleGuard(
+                Yii::$container->get(Settings::class),
+                Yii::$container->get(Logger::class),
+                Yii::$container->get(Blocker::class),
+                Yii::$container->get(BotCache::class),
+                Yii::$container->get(CaptchaService::class)
+            );
+        });
+
         $register(NginxConfigBuilder::class, function () {
             $settings = Yii::$container->get(Settings::class);
 
@@ -426,6 +437,7 @@ class Webguard extends Component implements BootstrapInterface
         $blacklist = Yii::$container->get(BlacklistGuard::class);
         $geoblock  = Yii::$container->get(GeoblockGuard::class);
         $botdetect = Yii::$container->get(BotdetectGuard::class);
+        $custom    = Yii::$container->get(CustomRuleGuard::class);
         $captcha   = Yii::$container->get(CaptchaService::class);
 
         // --- 1. Кука _bypass — наивысший приоритет ---------------------
@@ -467,8 +479,13 @@ class Webguard extends Component implements BootstrapInterface
         // --- 6. Гео-блокировка ----------------------------------------
         $geoblock->check($ctx);
 
-        // --- 7. Поддельные роботы (самый тяжёлый — последним) ---------
+        // --- 7. Поддельные роботы (самый тяжёлый) ----------------------
         $botdetect->check($ctx);
+
+        // --- 8. Кастомные правила из конфига ---------------------------
+        // Последним: к этому моменту известен результат проверки бота,
+        // а он — главный признак для отлова подделки реферера.
+        $custom->check($ctx);
 
         // Проверка хеша параметров (saveParamsHash/checkParamsHash) не перенесена:
         // рассинхрон конфига ловится событием Settings::EVENT_AFTER_SAVE,

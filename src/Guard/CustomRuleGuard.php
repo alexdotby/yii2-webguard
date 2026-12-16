@@ -1,0 +1,606 @@
+<?php
+
+/**
+ * Кастомные правила блокировки, задаваемые в config/webguard.php.
+ *
+ * Два вида правил, оба описаны в одном месте — ключе `custom_rules`:
+ *
+ *   1. Декларативные массивы условий (см. self::$conditions). Работают без
+ *      PHP-кода, читаются из файла настроек и пригодны к сериализации.
+ *
+ *   2. Коллбеки 'имя' => function (array $props) { return bool; } в ключе
+ *      custom_rules_callbacks. Для логики, которую условиями не выразить.
+ *
+ * ⚠️ Коллбеки живут ТОЛЬКО в файле конфига. Настройки сохраняются в БД
+ * через json_encode, а замыкание так не сериализуется, и в админке такие
+ * правила не появятся. Это осознанное ограничение, а не недоделка.
+ *
+ * Правило сработало → blockOrCaptcha с событием CUSTOM_<ИМЯ> в верхнем
+ * регистре. Имя правила обязано быть латиницей: код события уходит в
+ * колонку event (30 символов, верхний регистр) и в разбор журнала.
+ *
+ * Проверяется последним шагом конвейера: к этому моменту известно,
+ * подтверждён ли бот, — а это главный признак для отлова подделки
+ * реферера («Referer: google.com», но бот проверку не прошёл).
+ *
+ * @package alexdotby\webguard\Guard
+ */
+
+namespace alexdotby\webguard\Guard;
+
+use alexdotby\webguard\Dto\CustomRuleContext;
+use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BotCache;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
+use alexdotby\webguard\Service\Settings;
+use alexdotby\webguard\Support\BotMatcher;
+use alexdotby\webguard\Support\Csv;
+use Yii;
+
+class CustomRuleGuard extends BaseGuard
+{
+    /**
+     * Поддерживаемые условия декларативных правил.
+     *
+     * Значение — список; внутри списка условия объединяются по OR, между
+     * разными условиями — по AND. Ключи с суффиксом _not инвертируют
+     * результат всего условия.
+     *
+     * @var string[]
+     */
+    public static $conditions = [
+        'referrer_domain_in',
+        'referrer_domain_not_in',
+        'referrer_empty',
+        'bot_in',
+        'bot_not_in',
+        'is_bot',
+        'is_bot_verified',
+        'is_bot_fake',
+        'country_in',
+        'country_not_in',
+        'ip_in',
+        'ip_not_in',
+        'ua_contains',
+        'ua_not_contains',
+        'ua_matches',
+        'path_contains',
+        'path_not_contains',
+        'extension_in',
+    ];
+
+    /**
+     * @var BotCache
+     */
+    protected $cache;
+
+    /**
+     * @param Settings            $settings
+     * @param Logger              $logger
+     * @param Blocker             $blocker
+     * @param BotCache            $cache
+     * @param CaptchaService|null $captcha
+     * @param array               $config
+     */
+    public function __construct(
+        Settings $settings,
+        Logger $logger,
+        Blocker $blocker,
+        BotCache $cache,
+        CaptchaService $captcha = null,
+        array $config = []
+    ) {
+        $this->cache = $cache;
+
+        parent::__construct($settings, $logger, $blocker, $captcha, $config);
+    }
+
+    /**
+     * Проверяет запрос по всем кастомным правилам.
+     *
+     * @param RequestContext $ctx
+     * @return bool всегда false: блокировка не возвращает управление
+     */
+    public function check(RequestContext $ctx)
+    {
+        $prop = $this->buildContext($ctx);
+        $props = $prop->toArray();
+
+        foreach ($this->callbacks() as $name => $callback) {
+            if (call_user_func($callback, $props) === true) {
+                $this->blockOrCaptcha('CUSTOM_' . strtoupper($name));
+
+                return false;
+            }
+        }
+
+        foreach ($this->rules() as $rule) {
+            if (!$this->ruleMatches($rule, $prop)) {
+                continue;
+            }
+
+            $event = isset($rule['event']) && $rule['event'] !== ''
+                ? (string) $rule['event']
+                : strtoupper($rule['name']);
+
+            $action = isset($rule['action']) ? (string) $rule['action'] : 'block';
+
+            if ($action === 'log') {
+                // Правило-наблюдатель: пишем событие, но не мешаем запросу.
+                // Нужно, чтобы обкатать условие на живом трафике.
+                $this->logger->event(
+                    'CUSTOM_' . strtoupper($rule['name']),
+                    'Custom rule matched (log only): ' . $this->describe($rule, $prop)
+                );
+
+                continue;
+            }
+
+            $this->blockOrCaptcha($this->eventCode($event));
+
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Декларативные правила из конфига.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function rules()
+    {
+        $rules = $this->settings->array('custom_rules', []);
+        $result = [];
+
+        foreach ($rules as $rule) {
+            if (!is_array($rule)) {
+                continue;
+            }
+
+            if (isset($rule['enabled']) && !$this->toBool($rule['enabled'])) {
+                continue;
+            }
+
+            // Имя обязательно: без него нельзя построить код события, и
+            // правило молча не сработает в журнале.
+            if (!isset($rule['name']) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', (string) $rule['name'])) {
+                continue;
+            }
+
+            if (!isset($rule['when']) || !is_array($rule['when']) || $rule['when'] === []) {
+                continue;
+            }
+
+            $result[] = $rule;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Коллбеки из конфига.
+     *
+     * Ключ — имя правила, значение — callable. Некорректные значения
+     * отбрасываются: исключение в середине конвейера отдало бы 500
+     * посетителю вместо страницы блокировки.
+     *
+     * @return array<string, callable>
+     */
+    public function callbacks()
+    {
+        $callbacks = $this->settings->array('custom_rules_callbacks', []);
+        $result = [];
+
+        foreach ($callbacks as $name => $callback) {
+            if (!is_string($name) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', $name)) {
+                continue;
+            }
+
+            if (!is_callable($callback)) {
+                continue;
+            }
+
+            $result[$name] = $callback;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Проблемы конфигурации кастомных правил (для webguard/doctor).
+     *
+     * Молча проигнорированное правило — худший вид ошибки: настройка есть,
+     * а защиты нет. Поэтому обо всех отброшенных правилах сообщаем отдельно.
+     *
+     * @return string[]
+     */
+    public function problems()
+    {
+        $problems = [];
+
+        foreach ($this->settings->array('custom_rules', []) as $i => $rule) {
+            $where = 'custom_rules[' . $i . ']';
+
+            if (!is_array($rule)) {
+                $problems[] = $where . ': правило не массив — пропущено';
+                continue;
+            }
+
+            if (!isset($rule['name']) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', (string) $rule['name'])) {
+                $problems[] = $where . ': имя отсутствует, не латиница или длиннее 23 символов — пропущено';
+            }
+
+            if (!isset($rule['when']) || !is_array($rule['when']) || $rule['when'] === []) {
+                $problems[] = $where . ': нет непустого блока when — пропущено';
+                continue;
+            }
+
+            foreach (array_keys($rule['when']) as $condition) {
+                if (!in_array($condition, self::$conditions, true)) {
+                    $problems[] = $where . ': неизвестное условие \'' . $condition
+                        . '\' — правило пропущено';
+                }
+            }
+        }
+
+        foreach ($this->settings->array('custom_rules_callbacks', []) as $name => $callback) {
+            if (!is_string($name) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', $name)) {
+                $problems[] = 'custom_rules_callbacks: некорректное имя правила — пропущено';
+                continue;
+            }
+
+            if (!is_callable($callback)) {
+                $problems[] = 'custom_rules_callbacks[\'' . $name . '\']: не callable — пропущено';
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Собирает свойства запроса для правил.
+     *
+     * @param RequestContext $ctx
+     * @return CustomRuleContext
+     */
+    protected function buildContext(RequestContext $ctx)
+    {
+        $prop = new CustomRuleContext();
+
+        $prop->ip = $ctx->getIp();
+        $prop->userAgent = $ctx->getUserAgent();
+        $prop->country = strtoupper($ctx->getCountry());
+        $prop->referrer = $ctx->getReferrer();
+        $prop->referrerDomain = $this->referrerDomain($ctx->getReferrer());
+        $prop->uri = $ctx->getRequestUri();
+        $prop->path = $ctx->path();
+        $prop->extension = $ctx->extension();
+        $prop->params = $ctx->getParams();
+
+        $knownBots = Csv::knownBots($this->settings->string('botdetect_known_bots', ''));
+        $bot = BotMatcher::detectBot($ctx->getUserAgent(), $knownBots);
+
+        if ($bot !== null) {
+            $prop->bot = strtolower($bot);
+            $prop->isBot = BotMatcher::isSearchBot($ctx->getUserAgent(), $knownBots);
+            $this->applyBotState($prop, $ctx, $bot, $knownBots);
+        }
+
+        return $prop;
+    }
+
+    /**
+     * Подставляет результат уже выполненной проверки бота из кэша.
+     *
+     * Отдельно проверять не нужно: BotdetectGuard идёт раньше и уже
+     * положил вердикт в кэш. Читаем его, чтобы не делать DNS/WHOIS дважды.
+     *
+     * @param CustomRuleContext     $prop
+     * @param RequestContext        $ctx
+     * @param string                $bot
+     * @param array<string, mixed>  $knownBots
+     * @return void
+     */
+    protected function applyBotState(CustomRuleContext $prop, RequestContext $ctx, $bot, array $knownBots)
+    {
+        $state = $this->cache->get($ctx->getIp(), $bot);
+
+        // Диапазоны проверяются здесь же: BotdetectGuard мог пропустить
+        // бота из-за отключённой DNS-проверки, а правило должно видеть
+        // картину независимо от её настроек.
+        if (BotMatcher::ipInRanges($ctx->getIp(), BotMatcher::rangesOf($bot, $knownBots))) {
+            $prop->isBotVerified = true;
+            $prop->botSource = 'range';
+
+            return;
+        }
+
+        if ($state === BotCache::STATE_VALID) {
+            $prop->isBotVerified = true;
+            $prop->botSource = 'cache';
+        } elseif ($state === BotCache::STATE_UNKNOWN) {
+            $prop->isBotUnknown = true;
+        } elseif ($state === BotCache::STATE_FAKE) {
+            $prop->isBotFake = true;
+        }
+    }
+
+    /**
+     * Проверяет одно декларативное правило.
+     *
+     * @param array<string, mixed> $rule
+     * @param CustomRuleContext    $prop
+     * @return bool
+     */
+    protected function ruleMatches(array $rule, CustomRuleContext $prop)
+    {
+        foreach ($rule['when'] as $condition => $expected) {
+            if (!$this->conditionMatches($condition, $expected, $prop)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Проверяет одно условие.
+     *
+     * Неизвестное условие считается НЕвыполненным: правило пропускает
+     * запрос, а не блокирует его по опечатке в конфиге.
+     *
+     * @param string $condition
+     * @param mixed  $expected
+     * @param CustomRuleContext $prop
+     * @return bool
+     */
+    protected function conditionMatches($condition, $expected, CustomRuleContext $prop)
+    {
+        switch ($condition) {
+            case 'referrer_domain_in':
+                return $this->inList($prop->referrerDomain, $expected, true);
+
+            case 'referrer_domain_not_in':
+                return !$this->inList($prop->referrerDomain, $expected, true);
+
+            case 'referrer_empty':
+                return $this->toBool($expected) === ($prop->referrer === '');
+
+            case 'bot_in':
+                return $this->inList($prop->bot, $expected, false);
+
+            case 'bot_not_in':
+                return !$this->inList($prop->bot, $expected, false);
+
+            case 'is_bot':
+                return $this->toBool($expected) === $prop->isBot;
+
+            case 'is_bot_verified':
+                return $this->toBool($expected) === $prop->isBotVerified;
+
+            case 'is_bot_fake':
+                return $this->toBool($expected) === $prop->isBotFake;
+
+            case 'country_in':
+                return $this->inList($prop->country, $expected, true);
+
+            case 'country_not_in':
+                return !$this->inList($prop->country, $expected, true);
+
+            case 'ip_in':
+                return $this->ipMatches($prop->ip, $expected);
+
+            case 'ip_not_in':
+                return !$this->ipMatches($prop->ip, $expected);
+
+            case 'ua_contains':
+                return $this->containsAny($prop->userAgent, $expected);
+
+            case 'ua_not_contains':
+                return !$this->containsAny($prop->userAgent, $expected);
+
+            case 'ua_matches':
+                return $this->matchesAnyRegex($prop->userAgent, $expected);
+
+            case 'path_contains':
+                return $this->containsAny($prop->path, $expected);
+
+            case 'path_not_contains':
+                return !$this->containsAny($prop->path, $expected);
+
+            case 'extension_in':
+                return $this->inList($prop->extension, $expected, false);
+
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Значение входит в список (без учёта регистра).
+     *
+     * Пустое значение не проходит проверку никогда: иначе правило вида
+     * referrer_domain_in срабатывало бы на запросах вообще без Referer.
+     *
+     * @param string $value
+     * @param mixed  $list
+     * @param bool   $upper
+     * @return bool
+     */
+    protected function inList($value, $list, $upper)
+    {
+        if ($value === '' || !is_array($list)) {
+            return false;
+        }
+
+        $needle = $upper ? strtoupper($value) : strtolower($value);
+
+        foreach ($list as $item) {
+            $item = $upper ? strtoupper((string) $item) : strtolower((string) $item);
+
+            if ($item !== '' && $item === $needle) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * IP входит в один из IP/CIDR списка.
+     *
+     * @param string $ip
+     * @param mixed  $list
+     * @return bool
+     */
+    protected function ipMatches($ip, $list)
+    {
+        if ($ip === '' || !is_array($list)) {
+            return false;
+        }
+
+        $ranges = [];
+
+        foreach ($list as $item) {
+            if (is_string($item) && trim($item) !== '') {
+                $ranges[] = trim($item);
+            }
+        }
+
+        return $ranges !== [] && BotMatcher::ipInRanges($ip, $ranges);
+    }
+
+    /**
+     * Строка содержит одну из подстрок (без учёта регистра).
+     *
+     * @param string $haystack
+     * @param mixed  $needles
+     * @return bool
+     */
+    protected function containsAny($haystack, $needles)
+    {
+        if ($haystack === '' || !is_array($needles)) {
+            return false;
+        }
+
+        foreach ($needles as $needle) {
+            $needle = (string) $needle;
+
+            if ($needle !== '' && stripos($haystack, $needle) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Строка подходит хотя бы под одну регулярку.
+     *
+     * Битый шаблон игнорируется: ошибка в конфиге не должна валить запрос.
+     *
+     * @param string $value
+     * @param mixed  $patterns
+     * @return bool
+     */
+    protected function matchesAnyRegex($value, $patterns)
+    {
+        if ($value === '' || !is_array($patterns)) {
+            return false;
+        }
+
+        foreach ($patterns as $pattern) {
+            $pattern = (string) $pattern;
+
+            if ($pattern === '') {
+                continue;
+            }
+
+            if (@preg_match($pattern, $value) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Домен из URL реферера, без www.
+     *
+     * @param string $referrer
+     * @return string
+     */
+    protected function referrerDomain($referrer)
+    {
+        if ($referrer === '') {
+            return '';
+        }
+
+        $host = @parse_url($referrer, PHP_URL_HOST);
+
+        if (!is_string($host) || $host === '') {
+            return '';
+        }
+
+        $host = strtolower($host);
+
+        return strncmp($host, 'www.', 4) === 0 ? substr($host, 4) : $host;
+    }
+
+    /**
+     * Нормализует код события: верхний регистр, префикс CUSTOM_.
+     *
+     * Имя правила уже проверено по длине (до 23 символов), поэтому обрезка
+     * здесь не нужна: молчаливое усечение кода разошлось бы с настройкой
+     * и сломало бы разбор журнала.
+     *
+     * @param string $event
+     * @return string
+     */
+    protected function eventCode($event)
+    {
+        $event = strtoupper($event);
+
+        if (strncmp($event, 'CUSTOM_', 7) !== 0) {
+            $event = 'CUSTOM_' . $event;
+        }
+
+        return substr($event, 0, 30);
+    }
+
+    /**
+     * Человекочитаемое объяснение срабатывания для журнала.
+     *
+     * @param array<string, mixed> $rule
+     * @param CustomRuleContext    $prop
+     * @return string
+     */
+    protected function describe(array $rule, CustomRuleContext $prop)
+    {
+        return 'rule ' . $rule['name']
+            . ', ip ' . $prop->ip
+            . ', country ' . ($prop->country !== '' ? $prop->country : '--')
+            . ', bot ' . ($prop->bot !== '' ? $prop->bot : 'none')
+            . ($prop->isBot && !$prop->isBotVerified ? ' (unverified)' : '')
+            . ', referrer ' . ($prop->referrerDomain !== '' ? $prop->referrerDomain : '--');
+    }
+
+    /**
+     * Приводит значение из конфига к bool.
+     *
+     * @param mixed $value
+     * @return bool
+     */
+    protected function toBool($value)
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        return in_array($value, [1, '1', 'true', 'yes', 'on'], true);
+    }
+}

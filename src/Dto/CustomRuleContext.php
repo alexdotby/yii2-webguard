@@ -1,0 +1,100 @@
+<?php
+
+/**
+ * Свойства запроса для кастомных правил.
+ *
+ * Плоский снимок контекста плюс результат уже выполненной проверки бота.
+ * Отдаётся и декларативным правилам, и коллбекам — намеренно одинаково,
+ * чтобы правило можно было перенести из конфига в код без переписывания.
+ *
+ * Почему не сам RequestContext: правилу нужен ещё и признак
+ * `is_bot_verified`, которого в контексте нет — он появляется только после
+ * проверки бота. Кроме того, плоский массив удобнее в JSON и в отладке.
+ *
+ * @package alexdotby\webguard\Dto
+ */
+
+namespace alexdotby\webguard\Dto;
+
+class CustomRuleContext
+{
+    /** @var string IP клиента */
+    public $ip = '';
+
+    /** @var string User-Agent как есть */
+    public $userAgent = '';
+
+    /** @var string Код страны (верхний регистр) либо пусто */
+    public $country = '';
+
+    /** @var string Referer как есть */
+    public $referrer = '';
+
+    /** @var string Домен из referer (нижний регистр) либо пусто */
+    public $referrerDomain = '';
+
+    /** @var string Полный URI запроса вместе с query string */
+    public $uri = '';
+
+    /** @var string Путь без query string */
+    public $path = '';
+
+    /** @var string Расширение запрошенного файла (нижний регистр) */
+    public $extension = '';
+
+    /**
+     * @var string Имя бота из User-Agent (нижний регистр) либо пусто.
+     *
+     * Пусто означает, что UA не похож ни на одного бота из knownBots —
+     * это не то же самое, что «бот поддельный».
+     */
+    public $bot = '';
+
+    /** @var bool UA опознан как поисковый бот из knownBots */
+    public $isBot = false;
+
+    /**
+     * @var bool Бот подтверждён по range=, DNS или WHOIS.
+     *
+     * false при isBot = true означает подделку: клиент назвался ботом, но
+     * проверку не прошёл. Именно этот признак нужен правилу «реферер
+     * Google, а бот не подтверждён».
+     */
+    public $isBotVerified = false;
+
+    /** @var bool Состояние бота неизвестно (WHOIS молчит) */
+    public $isBotUnknown = false;
+
+    /** @var bool Бот признан подделкой по WHOIS/DNS */
+    public $isBotFake = false;
+
+    /** @var array<string, mixed> GET-параметры запроса */
+    public $params = [];
+
+    /** @var string Источник данных о боте: range|dns|whois|cache|'' */
+    public $botSource = '';
+
+    /**
+     * @return array<string, mixed> Представление для коллбека и JSON
+     */
+    public function toArray()
+    {
+        return [
+            'ip' => $this->ip,
+            'user_agent' => $this->userAgent,
+            'country' => $this->country,
+            'referrer' => $this->referrer,
+            'referrer_domain' => $this->referrerDomain,
+            'uri' => $this->uri,
+            'path' => $this->path,
+            'extension' => $this->extension,
+            'bot' => $this->bot,
+            'is_bot' => $this->isBot,
+            'is_bot_verified' => $this->isBotVerified,
+            'is_bot_unknown' => $this->isBotUnknown,
+            'is_bot_fake' => $this->isBotFake,
+            'bot_source' => $this->botSource,
+            'params' => $this->params,
+        ];
+    }
+}

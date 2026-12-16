@@ -214,6 +214,62 @@ return [
     'botdetect_country_bypass' => '',
 
     // -----------------------------------------------------------------
+    //  Кастомные правила блокировки
+    // -----------------------------------------------------------------
+    //
+    // Проверяются последним шагом конвейера — после проверки ботов, когда
+    // уже известно, подтверждён ли бот по DNS/WHOIS/range.
+    //
+    // Правило — массив:
+    //   name    — латиница (уйдёт в код события CUSTOM_<ИМЯ>), до 29 символов
+    //   enabled — 0/1
+    //   action  — block (по умолчанию) | log (только запись в журнал)
+    //   when    — условия, объединяются по AND; внутри списка — по OR
+    //
+    // Условия: referrer_domain_in, referrer_domain_not_in, referrer_empty,
+    // bot_in, bot_not_in, is_bot, is_bot_verified, is_bot_fake, country_in,
+    // country_not_in, ip_in, ip_not_in, ua_contains, ua_not_contains,
+    // ua_matches, path_contains, path_not_contains, extension_in.
+    //
+    // Пример ниже закрывает подделку реферера: клиент пришёл якобы из
+    // Google, но проверку бота не прошёл — значит, Referer подделан.
+    'custom_rules' => [
+        [
+            'name' => 'ref_google_fake',
+            'enabled' => 1,
+            'action' => 'block',
+            'when' => [
+                // Домен реферера — google.com или любой его поддомен
+                // (www. отбрасывается при сравнении).
+                'referrer_domain_in' => ['google.com', 'google.ru', 'google.by'],
+                // UA назвался ботом...
+                'is_bot' => 1,
+                // ...но проверку по range/DNS/WHOIS не прошёл.
+                'is_bot_verified' => 0,
+            ],
+        ],
+    ],
+
+    /**
+     * Коллбеки для логики, которую условиями не выразить.
+     *
+     * ВНИМАНИЕ: работают ТОЛЬКО из файла конфига. Замыкание не сериализуется
+     * в JSON, поэтому в БД такие правила не сохранить.
+     *
+     * Сигнатура: function (array $props) { return bool; }
+     * $props: ip, user_agent, country, referrer, referrer_domain, uri, path,
+     *         extension, bot, is_bot, is_bot_verified, is_bot_unknown,
+     *         is_bot_fake, bot_source, params.
+     *
+     * Возврат true — блокировать с событием CUSTOM_<ИМЯ>.
+     */
+    'custom_rules_callbacks' => [
+        // 'slow_scanner' => function (array $props) {
+        //     return $props['params'] === [] && $props['extension'] === '';
+        // },
+    ],
+
+    // -----------------------------------------------------------------
     //  Логирование
     // -----------------------------------------------------------------
 

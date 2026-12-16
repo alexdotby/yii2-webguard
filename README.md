@@ -898,6 +898,7 @@ php yii webguard/doctor
 | 5 | IP-чёрный список | жёсткий блок, без капчи |
 | 6 | гео-блокировка | block / капча; поисковые боты пропускаются |
 | 7 | поддельные роботы | DNS → WHOIS → block / капча |
+| 8 | кастомные правила | `custom_rules` из конфига → block / капча |
 
 ---
 
@@ -906,6 +907,7 @@ php yii webguard/doctor
 | Файл | Содержание |
 |---|---|
 | [docs/LOG-ANALYSIS.md](docs/LOG-ANALYSIS.md) | команда `webguard/log`: разбор журналов, аномалии, подбор `knownBots` |
+| [docs/CUSTOM-RULES.md](docs/CUSTOM-RULES.md) | кастомные правила блокировки: условия, коллбеки, отлов подделки реферера |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | типовые ошибки: `Unknown command`, 403 в админке, «Синхронизация выключена», настройки не применяются |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | структура, контракт guard'а, i18n, совместимость с PHP 7.1, тесты, отличия от Joomla |
 

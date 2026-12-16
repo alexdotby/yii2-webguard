@@ -16,6 +16,11 @@ namespace alexdotby\webguard\Console;
 
 use alexdotby\webguard\Service\Nginx\NginxConfigBuilder;
 use alexdotby\webguard\Service\Nginx\NginxSync;
+use alexdotby\webguard\Guard\CustomRuleGuard;
+use alexdotby\webguard\Service\Blocker;
+use alexdotby\webguard\Service\BotCache;
+use alexdotby\webguard\Service\CaptchaService;
+use alexdotby\webguard\Service\Logger;
 use alexdotby\webguard\Service\Settings;
 use alexdotby\webguard\Webguard;
 use Yii;
@@ -192,6 +197,7 @@ class DoctorController extends Controller
             // Поэтому значение, сохранённое в админке, перебивает params —
             // и правка в params-local.php «не действует», пока оверрайд жив.
             $this->printDbOverrides($settings, $problems);
+            $this->printCustomRules($settings, $problems);
         } catch (\Exception $e) {
             $this->line(false, 'Settings: ' . $e->getMessage());
             $problems[] = 'Не удалось создать Settings: ' . $e->getMessage();
@@ -1252,6 +1258,68 @@ class DoctorController extends Controller
      * @param string[] $problems
      * @return void
      */
+    /**
+     * Показывает кастомные правила блокировки и ругается на битые.
+     *
+     * Молча проигнорированное правило — худший вид ошибки в этой настройке:
+     * в конфиге правило есть, защиты нет, и узнать об этом неоткуда. Поэтому
+     * обо всём отброшенном сообщаем в problems.
+     *
+     * @param Settings $settings
+     * @param string[] $problems
+     * @return void
+     */
+    protected function printCustomRules(Settings $settings, array &$problems)
+    {
+        $rules     = $settings->array('custom_rules', []);
+        $callbacks = $settings->array('custom_rules_callbacks', []);
+
+        if ($rules === [] && $callbacks === []) {
+            return; // правила не настроены — шума не добавляем
+        }
+
+        try {
+            $guard = new CustomRuleGuard(
+                Yii::$container->get(Settings::class),
+                Yii::$container->get(Logger::class),
+                Yii::$container->get(Blocker::class),
+                Yii::$container->get(BotCache::class),
+                Yii::$container->get(CaptchaService::class)
+            );
+            $active = $guard->rules();
+            $activeCallbacks = $guard->callbacks();
+            $broken = $guard->problems();
+        } catch (\Exception $e) {
+            $this->line(false, 'кастомные правила: ' . $e->getMessage());
+            $problems[] = 'Не удалось проверить custom_rules: ' . $e->getMessage();
+
+            return;
+        }
+
+        $this->line(true, sprintf(
+            'кастомные правила: активных %d, коллбеков %d, отброшено %d',
+            count($active),
+            count($activeCallbacks),
+            count($broken)
+        ));
+
+        foreach ($active as $rule) {
+            $action = isset($rule['action']) ? (string) $rule['action'] : 'block';
+            $this->stdout(sprintf(
+                "       %-24s action=%-6s условий: %d\n",
+                $rule['name'],
+                $action,
+                count($rule['when'])
+            ), Console::FG_GREY);
+        }
+
+        foreach ($broken as $problem) {
+            $this->stdout('       !! ' . $problem . "\n", Console::FG_RED);
+            $problems[] = 'Кастомное правило отброшено — ' . $problem
+                . '. Оно НЕ действует: проверьте custom_rules в config/webguard.php.';
+        }
+    }
+
     protected function printDbOverrides(Settings $settings, array &$problems)
     {
         if (!Yii::$app->has('db')) {
