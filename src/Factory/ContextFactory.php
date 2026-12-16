@@ -63,9 +63,10 @@ final class ContextFactory
      * параметры приложения, а Tracking::allParamKeys() знает только UTM
      * и клик-идентификаторы.
      *
-     * Вложенные массивы (a[]=1&a[]=2) отбрасываются: правило должно
-     * получать плоские пары, а не структуру произвольной глубины.
-     * Значения приводятся к строке, как и в $params.
+     * Массивы НЕ отбрасываются, а разворачиваются в ключи с индексами:
+     * строка 'tag[0]=49&tag[1]=23' даёт 'tag[0] => 49', 'tag[1] => 23'.
+     * Отбрасывать их нельзя — на фильтрах вида ?tag[0]=49 держится
+     * заметная часть трафика, и весь query оказался бы пустым.
      *
      * @param Request $request
      * @return array<string, string>
@@ -74,9 +75,35 @@ final class ContextFactory
     {
         $result = [];
 
-        foreach ($request->getQueryParams() as $key => $value) {
-            if (is_array($value) || is_object($value)) {
+        self::flattenParams($request->getQueryParams(), '', $result);
+
+        return $result;
+    }
+
+    /**
+     * Разворачивает параметры в плоские пары «ключ => строка».
+     *
+     * Вложенность кодируется квадратными скобками, как в исходной строке
+     * запроса: ['tag' => [0 => 49]] даёт ключ 'tag[0]'. Так правило видит
+     * привычное имя параметра и не зависит от глубины структуры.
+     *
+     * @param array<string, mixed> $params
+     * @param string               $prefix
+     * @param array<string, string> $result
+     * @return void
+     */
+    protected static function flattenParams(array $params, $prefix, array &$result)
+    {
+        foreach ($params as $key => $value) {
+            $name = $prefix === '' ? (string) $key : $prefix . '[' . $key . ']';
+
+            if (is_array($value)) {
+                self::flattenParams($value, $name, $result);
                 continue;
+            }
+
+            if (is_object($value)) {
+                continue; // объект в query string прийти не может
             }
 
             if (is_bool($value)) {
@@ -87,10 +114,8 @@ final class ContextFactory
                 $value = '';
             }
 
-            $result[(string) $key] = (string) $value;
+            $result[$name] = (string) $value;
         }
-
-        return $result;
     }
 
     /**
