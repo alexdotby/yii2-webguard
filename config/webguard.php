@@ -308,7 +308,11 @@ return [
      *
      * $props: ip, user_agent, country, referrer, referrer_domain, uri,
      *         path, extension, bot, is_bot, is_bot_verified, is_bot_unknown,
-     *         is_bot_fake, bot_source, params.
+     *         is_bot_fake, bot_source, params, query.
+     *
+     * params — только UTM и клик-идентификаторы (фиксированный набор).
+     * query  — ВСЕ GET-параметры запроса строками, любые ключи приложения.
+     *          Вложенные массивы (a[]=1) отбрасываются.
      *
      * Возврат true — блокировать с событием CUSTOM_<ИМЯ>.
      * Имя ключа — то же ограничение, до 23 символов латиницы.

@@ -280,6 +280,7 @@ class CustomRuleGuard extends BaseGuard
         $prop->path = $ctx->path();
         $prop->extension = $ctx->extension();
         $prop->params = $ctx->getParams();
+        $prop->query = $ctx->getQuery();
 
         $knownBots = Csv::knownBots($this->settings->string('botdetect_known_bots', ''));
         $bot = BotMatcher::detectBot($ctx->getUserAgent(), $knownBots);

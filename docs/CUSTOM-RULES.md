@@ -149,9 +149,51 @@ curl -e https://www.google.com/ https://example.com/
 
 ### Что приходит в `$props`
 
+| Ключ | Тип | Значение |
+|---|---|---|
+| `ip` | string | IP клиента |
+| `user_agent` | string | User-Agent как есть |
+| `country` | string | Код страны (верхний регистр) либо пусто |
+| `referrer` | string | Referer как есть |
+| `referrer_domain` | string | Домен из Referer, без `www.` |
+| `uri` | string | URI с query string |
+| `path` | string | Путь без query string |
+| `extension` | string | Расширение запрошенного файла |
+| `bot` | string | Имя бота из UA, у браузера — пусто |
+| `is_bot` | bool | UA опознан как поисковый бот |
+| `is_bot_verified` | bool | Бот подтверждён по `range=`/DNS/WHOIS |
+| `is_bot_unknown` | bool | Состояние бота неизвестно (WHOIS молчит) |
+| `is_bot_fake` | bool | WHOIS сказал, что сеть чужая |
+| `bot_source` | string | Откуда вердикт: `range`, `dns`, `whois`, `cache` |
+| `params` | array | UTM-метки и клик-идентификаторы |
+| **`query`** | **array** | **ВСЕ GET-параметры запроса** |
+
+**`params` против `query`.** `params` — только то, что нужно белым спискам:
+UTM-метки, `gclid`/`yclid`/`fbclid`, токен капчи. Это фиксированный набор
+ключей из `Tracking::allParamKeys()`.
+
+`query` — весь GET как есть, любые параметры вашего приложения:
+
+```php
+'query' => [
+    'utm_source' => 'google',   // есть и в params
+    'page' => '2',              // только в query
+    'id' => '42',
+]
 ```
-ip, user_agent, country, referrer, referrer_domain, uri, path, extension,
-bot, is_bot, is_bot_verified, is_bot_unknown, is_bot_fake, bot_source, params
+
+Если правилу нужен произвольный параметр (номер страницы, идентификатор
+товара, флаг из формы) — берите `$props['query']['page']`, а не `params`:
+в `params` его не будет.
+
+Значения в `query` всегда строки. Вложенные массивы (`a[]=1&a[]=2`)
+отбрасываются, чтобы структура осталась плоской. Отсутствующий ключ —
+проверяйте через `isset()` или `array_key_exists()`:
+
+```php
+'page_two' => function (array $props) {
+    return isset($props['query']['page']) && $props['query']['page'] !== '1';
+},
 ```
 
 ⚠️ **Коллбеки работают только из файла конфига.** Настройки сохраняются в БД

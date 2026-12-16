@@ -51,8 +51,46 @@ final class ContextFactory
             self::requestUri($request),
             strtoupper(trim(self::country($request, $settings))),
             (string) $request->getCookies()->getValue(Tracking::BYPASS_COOKIE, ''),
-            $params
+            $params,
+            self::queryParams($request)
         );
+    }
+
+    /**
+     * Собирает все GET-параметры запроса в плоский массив строк.
+     *
+     * Нужен кастомным правилам: они могут смотреть на произвольные
+     * параметры приложения, а Tracking::allParamKeys() знает только UTM
+     * и клик-идентификаторы.
+     *
+     * Вложенные массивы (a[]=1&a[]=2) отбрасываются: правило должно
+     * получать плоские пары, а не структуру произвольной глубины.
+     * Значения приводятся к строке, как и в $params.
+     *
+     * @param Request $request
+     * @return array<string, string>
+     */
+    protected static function queryParams(Request $request)
+    {
+        $result = [];
+
+        foreach ($request->getQueryParams() as $key => $value) {
+            if (is_array($value) || is_object($value)) {
+                continue;
+            }
+
+            if (is_bool($value)) {
+                $value = $value ? '1' : '0';
+            }
+
+            if ($value === null) {
+                $value = '';
+            }
+
+            $result[(string) $key] = (string) $value;
+        }
+
+        return $result;
     }
 
     /**

@@ -68,8 +68,26 @@ class CustomRuleContext
     /** @var bool Бот признан подделкой по WHOIS/DNS */
     public $isBotFake = false;
 
-    /** @var array<string, mixed> GET-параметры запроса */
+    /**
+     * @var array<string, string> UTM-метки и клик-идентификаторы.
+     *
+     * Не весь GET: только ключи из Tracking::allParamKeys() плюс токен капчи.
+     * Полный список параметров — в $query.
+     */
     public $params = [];
+
+    /**
+     * @var array<string, string> ВСЕ GET-параметры запроса как есть.
+     *
+     * В отличие от $params, содержит любой параметр из query string, а не
+     * только UTM и клик-идентификаторы. Нужен правилам, которые смотрят на
+     * произвольные параметры приложения (например, на постраничность или
+     * идентификатор товара).
+     *
+     * Значения приводятся к строке; вложенные массивы (a[]=1&a[]=2)
+     * отбрасываются, чтобы структура оставалась плоской.
+     */
+    public $query = [];
 
     /** @var string Источник данных о боте: range|dns|whois|cache|'' */
     public $botSource = '';
@@ -95,6 +113,7 @@ class CustomRuleContext
             'is_bot_fake' => $this->isBotFake,
             'bot_source' => $this->botSource,
             'params' => $this->params,
+            'query' => $this->query,
         ];
     }
 }

@@ -41,6 +41,9 @@ final class RequestContext
     /** @var array<string, string> GET-параметры (UTM, клик-идентификаторы, токен капчи) */
     private $params;
 
+    /** @var array<string, string> ВСЕ GET-параметры запроса */
+    private $query;
+
     /**
      * @param string                $ip
      * @param string                $userAgent
@@ -49,6 +52,7 @@ final class RequestContext
      * @param string                $country
      * @param string                $bypassCookie
      * @param array<string, string> $params
+     * @param array<string, string> $query  Все GET-параметры запроса
      */
     public function __construct(
         $ip,
@@ -57,7 +61,8 @@ final class RequestContext
         $requestUri,
         $country,
         $bypassCookie,
-        array $params = []
+        array $params = [],
+        array $query = []
     ) {
         $this->ip           = (string) $ip;
         $this->userAgent    = (string) $userAgent;
@@ -66,6 +71,7 @@ final class RequestContext
         $this->country      = (string) $country;
         $this->bypassCookie = (string) $bypassCookie;
         $this->params       = $params;
+        $this->query        = $query;
     }
 
     /** @return string */
@@ -110,6 +116,19 @@ final class RequestContext
     public function getParams()
     {
         return $this->params;
+    }
+
+    /**
+     * Все GET-параметры запроса как есть.
+     *
+     * В отличие от getParams(), содержит любой параметр из query string,
+     * а не только UTM и клик-идентификаторы.
+     *
+     * @return array<string, string>
+     */
+    public function getQuery()
+    {
+        return $this->query;
     }
 
     /**
