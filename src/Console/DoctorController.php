@@ -1272,8 +1272,42 @@ class DoctorController extends Controller
             return var_export($value, true);
         }
 
+        if ($value === null) {
+            return 'null';
+        }
+
+        // Замыкание нельзя привести к строке: в кастомных правилах оно лежит
+        // прямо в настройках (custom_rules_callbacks), и раньше на этом падал
+        // весь doctor — «Object of class Closure could not be converted to
+        // string» из implode ниже.
+        if ($value instanceof \Closure) {
+            return 'Closure';
+        }
+
+        if (is_object($value)) {
+            return get_class($value);
+        }
+
         if (is_array($value)) {
-            return 'array(' . count($value) . ') ' . self::shorten(implode(', ', array_slice($value, 0, 3)));
+            // Каждый элемент обрабатываем отдельно: приводить массив к строке
+            // целиком нельзя, внутри может быть что угодно, включая замыкание.
+            $parts = [];
+
+            foreach (array_slice($value, 0, 3, true) as $key => $item) {
+                $parts[] = is_int($key)
+                    ? self::shorten($item)
+                    : $key . ' => ' . self::shorten($item);
+            }
+
+            if (count($value) > 3) {
+                $parts[] = '…';
+            }
+
+            return 'array(' . count($value) . ') [' . implode(', ', $parts) . ']';
+        }
+
+        if (is_resource($value)) {
+            return 'resource';
         }
 
         $str = (string) $value;
