@@ -61,6 +61,10 @@ class CustomRuleGuard extends BaseGuard
         'is_bot_fake',
         'country_in',
         'country_not_in',
+        'is_geo_allowed',
+        'is_geo_disabled',
+        'is_geo_bot_bypass',
+        'is_geo_country_missing',
         'ip_in',
         'ip_not_in',
         'ua_contains',
@@ -291,7 +295,75 @@ class CustomRuleGuard extends BaseGuard
             $this->applyBotState($prop, $ctx, $bot, $knownBots);
         }
 
+        $this->applyGeoState($prop, $ctx, $knownBots);
+
         return $prop;
+    }
+
+    /**
+     * Повторяет решение гео-блокировки, не прерывая запрос.
+     *
+     * Спросить GeoblockGuard напрямую нельзя: он возвращает false всегда, а
+     * блокирует через Yii::$app->end(), то есть после его вызова управление
+     * не возвращается. Поэтому решение вычисляется здесь по тем же настройкам
+     * и в том же порядке, что и в GeoblockGuard::check().
+     *
+     * Порядок важен и повторяет оригинал:
+     *   1. геоблок выключен            → проверки нет;
+     *   2. поисковый бот из knownBots  → пропуск без проверки страны;
+     *   3. пустая страна               → GEOBLOCK_MISSING;
+     *   4. пустой список стран         → блокировать нечего;
+     *   5. blacklist/whitelist         → решение по списку.
+     *
+     * @param CustomRuleContext    $prop
+     * @param RequestContext       $ctx
+     * @param array<string, mixed> $knownBots
+     * @return void
+     */
+    protected function applyGeoState(CustomRuleContext $prop, RequestContext $ctx, array $knownBots)
+    {
+        $prop->isGeoAllowed = true;
+
+        if (!$this->settings->bool('geoblock_enabled')) {
+            $prop->isGeoDisabled = true;
+            $prop->geoReason = 'disabled';
+
+            return;
+        }
+
+        if (BotMatcher::isSearchBot($ctx->getUserAgent(), $knownBots)) {
+            $prop->isGeoBotBypass = true;
+            $prop->geoReason = 'bot';
+
+            return;
+        }
+
+        if ($ctx->getCountry() === '') {
+            $prop->isGeoCountryMissing = true;
+            // geoblock_missing_action = deny означает блокировку, но это
+            // отдельный случай: страны нет, решать по списку нечего.
+            $prop->isGeoAllowed = $this->settings->string('geoblock_missing_action', 'allow') !== 'deny';
+            $prop->geoReason = 'missing';
+
+            return;
+        }
+
+        $countries = RequestContext::countries($this->settings->string('geoblock_countries', ''));
+
+        if ($countries === []) {
+            $prop->geoReason = 'empty';
+
+            return;
+        }
+
+        $mode   = $this->settings->string('geoblock_mode', 'blacklist');
+        $inList = in_array($ctx->getCountry(), $countries, true);
+
+        $shouldBlock = ($mode === 'blacklist' && $inList)
+            || ($mode === 'whitelist' && !$inList);
+
+        $prop->isGeoAllowed = !$shouldBlock;
+        $prop->geoReason = $shouldBlock ? 'block' : 'allow';
     }
 
     /**
@@ -391,6 +463,18 @@ class CustomRuleGuard extends BaseGuard
 
             case 'country_not_in':
                 return !$this->inList($prop->country, $expected, true);
+
+            case 'is_geo_allowed':
+                return $this->toBool($expected) === $prop->isGeoAllowed;
+
+            case 'is_geo_disabled':
+                return $this->toBool($expected) === $prop->isGeoDisabled;
+
+            case 'is_geo_bot_bypass':
+                return $this->toBool($expected) === $prop->isGeoBotBypass;
+
+            case 'is_geo_country_missing':
+                return $this->toBool($expected) === $prop->isGeoCountryMissing;
 
             case 'ip_in':
                 return $this->ipMatches($prop->ip, $expected);

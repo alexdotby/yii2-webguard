@@ -93,6 +93,40 @@ class CustomRuleContext
     public $botSource = '';
 
     /**
+     * @var bool Гео-блокировка пропустила бы запрос.
+     *
+     * true — страна в разрешённых (при whitelist) либо не в запрещённых
+     * (при blacklist). false — запрос был бы заблокирован по стране.
+     */
+    public $isGeoAllowed = true;
+
+    /**
+     * @var bool Гео-блокировка ВЫКЛЮЧЕНА (geoblock_enabled = 0).
+     *
+     * Отдельный признак: «пропущен» и «проверка не выполнялась» — разные
+     * вещи. Правило, которое хочет блокировать не-РФ трафик самостоятельно,
+     * должно уметь отличить выключенный геоблок от разрешённой страны.
+     */
+    public $isGeoDisabled = false;
+
+    /**
+     * @var bool Гео-блокировка обошла запрос, потому что это поисковый бот.
+     *
+     * GeoblockGuard пропускает ботов из knownBots без проверки страны.
+     */
+    public $isGeoBotBypass = false;
+
+    /**
+     * @var bool Страна не определена (геоблок писал GEOBLOCK_MISSING).
+     */
+    public $isGeoCountryMissing = false;
+
+    /**
+     * @var string Причина решения геоблока: allow|block|disabled|bot|missing|empty
+     */
+    public $geoReason = '';
+
+    /**
      * @return array<string, mixed> Представление для коллбека и JSON
      */
     public function toArray()
@@ -112,6 +146,11 @@ class CustomRuleContext
             'is_bot_unknown' => $this->isBotUnknown,
             'is_bot_fake' => $this->isBotFake,
             'bot_source' => $this->botSource,
+            'is_geo_allowed' => $this->isGeoAllowed,
+            'is_geo_disabled' => $this->isGeoDisabled,
+            'is_geo_bot_bypass' => $this->isGeoBotBypass,
+            'is_geo_country_missing' => $this->isGeoCountryMissing,
+            'geo_reason' => $this->geoReason,
             'params' => $this->params,
             'query' => $this->query,
         ];

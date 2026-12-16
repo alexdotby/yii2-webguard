@@ -267,6 +267,15 @@ return [
     //       WHOIS прямо сказал, что сеть принадлежит другому оператору.
     //   'country_in' / 'country_not_in' => ['RU', 'BY']
     //       Код страны из geoip, верхний регистр.
+    //   'is_geo_allowed'         => 0
+    //       Решение гео-блокировки: пропустила бы (1) или нет (0).
+    //       Учитывает режим blacklist/whitelist и пресет стран.
+    //   'is_geo_disabled'        => 1
+    //       Гео-блокировка выключена — проверки не было вовсе.
+    //   'is_geo_bot_bypass'      => 1
+    //       Бот из knownBots обошёл гео-блокировку.
+    //   'is_geo_country_missing' => 1
+    //       Страна не определена (GEOBLOCK_MISSING).
     //   'ip_in' / 'ip_not_in'    => ['1.2.3.4', '10.0.0.0/8']
     //       Отдельный IP или CIDR. IPv4.
     //   'ua_contains' / 'ua_not_contains' => ['curl', 'python-requests']
@@ -308,7 +317,9 @@ return [
      *
      * $props: ip, user_agent, country, referrer, referrer_domain, uri,
      *         path, extension, bot, is_bot, is_bot_verified, is_bot_unknown,
-     *         is_bot_fake, bot_source, params, query.
+     *         is_bot_fake, bot_source, is_geo_allowed, is_geo_disabled,
+     *         is_geo_bot_bypass, is_geo_country_missing, geo_reason,
+     *         params, query.
      *
      * params — только UTM и клик-идентификаторы (фиксированный набор).
      * query  — ВСЕ GET-параметры запроса строками, любые ключи приложения.
