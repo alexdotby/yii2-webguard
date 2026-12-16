@@ -36,12 +36,31 @@ yii2-webguard/
    ├─ Support/                      # бывший AdvancedWebGuardUtils
    │  ├─ Csv.php, Ip.php, UrlMatcher.php, DomainMatcher.php
    │  ├─ BotMatcher.php, BlockHtml.php, Tracking.php
-   ├─ Model/WebguardLog.php, Model/SettingsForm.php
-   ├─ Console/                      # CleanController, SyncNginxController, DoctorController
-   ├─ Module/                       # админка: настройки, журнал, sync
+   ├─ Model/WebguardLog.php
+   ├─ Dto/                          # RequestContext, CustomRuleContext
+   ├─ Guard/                        # guard-ы конвейера, вкл. CustomRuleGuard
+   ├─ Console/                      # CleanController, SyncNginxController,
+   │                                #   DoctorController, LogController
    ├─ migrations/
    └─ messages/{ru-RU,en-US}/alexdotby/webguard.php
 ```
+
+---
+
+## Кастомные правила
+
+`CustomRuleGuard` — восьмой, последний шаг конвейера. Проверяется после
+проверки ботов, потому что использует её результат: `is_bot_verified`
+читается из `BotCache`, куда вердикт положил `BotdetectGuard`.
+
+Правило сработало → `CUSTOM_<ИМЯ>`. Имя ограничено 23 символами: колонка
+`event` вмещает 30, а префикс `CUSTOM_` занимает 7.
+
+Два вида правил: декларативные массивы условий (`custom_rules`) и коллбеки
+(`custom_rules_callbacks`). Коллбеки не сериализуются в JSON, поэтому живут
+только в файле конфига.
+
+Подробности: [CUSTOM-RULES.md](CUSTOM-RULES.md).
 
 ---
 
@@ -328,8 +347,8 @@ Python, потому что Windows-curl в этой среде падает с
 * `probe-usersconfig.php` — боевые параметры владельца (`geoblock_preset =
   cis_border`, `geoblock_header_key = HTTP_X_GEO_COUNTRY`, лог внутри
   `frontend/web/docs`). Проба зафиксировала, что `geoblock_sync_log_path`
-  используют только `DoctorController`, `SettingsForm`, view, генератор nginx
-  и docblock — PHP в этот файл не пишет. Здесь же проверяется, что ключ
+  используют только `DoctorController`, генератор nginx и docblock —
+  PHP в этот файл не пишет. Здесь же проверяется, что ключ
   `webroot` НЕ подменяет документ-рут: иначе `doctor` даёт ложное
   срабатывание на конфиги в `frontend/config/webguard` и одновременно не
   замечает реально открытый по HTTP лог;
@@ -399,7 +418,7 @@ Python, потому что Windows-curl в этой среде падает с
 | `file_get_contents` + `stream_context` | `yii\httpclient\Client` |
 | `exec('sudo nginx -t')` из web | `symfony/process` из CLI |
 | `shell_exec('whois ...')` | `Process` с таймаутом |
-| XML `<config><fields>` | `SettingsForm` с `rules()` |
+| XML `<config><fields>` | поля `config/webguard.php` (админка удалена) |
 | `onExtensionAfterSave` + `params_hash` | `Settings::EVENT_AFTER_SAVE` |
 | `.ini` языковые файлы | `Yii::t('alexdotby/webguard', ...)` |
 | `JPATH_SITE` | `Yii::getAlias('@webroot')` |

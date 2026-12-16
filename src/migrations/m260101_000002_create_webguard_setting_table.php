@@ -1,11 +1,15 @@
 <?php
 
 /**
- * Оверрайды настроек WebGuard, изменённые в админке.
+ * Таблица оверрайдов настроек WebGuard (историческая).
  *
- * Заменяет Joomla-механизм params (JRegistry + таблица #__extensions.params):
- * здесь хранятся только те ключи, которые реально отличаются от дефолтов
- * из config/webguard.php.
+ * Админка удалена, и Settings больше НЕ читает эту таблицу: единственный
+ * источник настроек — config/webguard.php. Миграция оставлена, чтобы
+ * существующие базы не ломались при обновлении, и чтобы приложение могло
+ * вернуть поведение, включив Settings::$dbOverrides.
+ *
+ * Раньше заменяла Joomla-механизм params (JRegistry + #__extensions.params):
+ * хранила только ключи, отличающиеся от дефолтов config/webguard.php.
  *
  * Применение:
  *   yii migrate --migrationPath=@vendor/alexdotby/yii2-webguard/src/migrations

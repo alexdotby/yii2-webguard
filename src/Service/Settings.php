@@ -3,14 +3,15 @@
 /**
  * Типизированный доступ к настройкам WebGuard.
  *
- * Заменяет JRegistry ($this->params) из Joomla-плагина. Источники значений,
- * в порядке приоритета:
- *   1. оверрайды из таблицы webguard_setting (правились в админке);
- *   2. `defaults` — массив из config/webguard.php (единый источник правды);
+ * Заменяет JRegistry ($this->params) из Joomla-плагина. Источник значений —
+ * `defaults`: config/webguard.php пакета плюс params['webguard'] приложения.
  *
- * Результат объединения кэшируется под тегом self::CACHE_TAG, поэтому
- * сохранение настроек одной инвалидацией сбрасывает и значения, и все
- * производные кэши (боты, гео).
+ * Админка удалена, поэтому оверрайды из таблицы webguard_setting больше НЕ
+ * читаются: $dbOverrides по умолчанию false. Значения, сохранённые в ней
+ * ранее, не действуют — правьте config/webguard.php.
+ *
+ * Результат кэшируется под тегом self::CACHE_TAG, поэтому сброс кэша
+ * инвалидирует и значения, и все производные кэши (боты, гео).
  *
  * @package alexdotby\webguard\Service
  */
@@ -43,8 +44,14 @@ class Settings extends Component
     /** @var array<string, mixed> Дефолты из config/webguard.php */
     public $defaults = [];
 
-    /** @var bool Читать ли оверрайды из БД */
-    public $dbOverrides = true;
+    /**
+     * @var bool Читать ли оверрайды из таблицы webguard_setting.
+     *
+     * false по умолчанию: админка удалена, единственный источник настроек —
+     * config/webguard.php. Свойство оставлено, чтобы приложение могло вернуть
+     * поведение, если хранит настройки в БД само.
+     */
+    public $dbOverrides = false;
 
     /** @var string|null Имя компонента БД, null — компонент приложения по умолчанию */
     public $db;

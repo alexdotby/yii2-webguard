@@ -99,7 +99,7 @@ class DoctorController extends Controller
             if (strpos((string) $ns, '\\Console') === false) {
                 $problems[] = "controllerNamespace модуля ({$ns}) не указывает на консольные "
                     . 'контроллеры. Ожидается alexdotby\\webguard\\Console. Скорее всего в консольном '
-                    . 'конфиге объявлен админ-модуль (WebguardAdminModule) вместо yii\\base\\Module.';
+                    . 'конфиге модуль webguard переопределён своим классом без controllerNamespace.';
             }
 
             try {
@@ -113,9 +113,6 @@ class DoctorController extends Controller
             $problems[] = "Модуль 'webguard' не зарегистрирован. Пакет регистрирует его сам "
                 . 'при bootstrap, но только в консольном приложении.';
         }
-
-        // ACL админки: частая причина «403 на /webguard для всех».
-        $this->printAdminAcl($problems);
 
         // --- 4. Настройки ------------------------------------------------------
         $this->stdout("\n4. Настройки\n", Console::FG_YELLOW);
@@ -192,11 +189,8 @@ class DoctorController extends Controller
                 $this->line(true, 'geoblock_sync_server = ' . var_export($settings->bool('geoblock_sync_server'), true));
             }
 
-            // Оверрайды из БД имеют НАИВЫСШИЙ приоритет: Settings::all()
-            // накладывает строки таблицы webguard_setting ПОВЕРХ defaults.
-            // Поэтому значение, сохранённое в админке, перебивает params —
-            // и правка в params-local.php «не действует», пока оверрайд жив.
-            $this->printDbOverrides($settings, $problems);
+            // Кастомные правила живут только в config/webguard.php: админка
+            // удалена, и оверрайдов настроек из БД больше нет.
             $this->printCustomRules($settings, $problems);
         } catch (\Exception $e) {
             $this->line(false, 'Settings: ' . $e->getMessage());
@@ -269,71 +263,6 @@ class DoctorController extends Controller
     }
 
     /**
-     * Проверяет ACL админки WebGuard.
-     *
-     * Типовая ловушка: `allowedRoles => ['admin']` (значение по умолчанию),
-     * но в модели пользователя нет свойства `role` и не настроен RBAC.
-     * Тогда `User::can()` всегда возвращает false (проверено на yii2 2.0.18),
-     * и админка отдаёт 403 ЛЮБОМУ — включая настоящего администратора.
-     *
-     * Особенность: проверять имеет смысл только в web-приложении, где есть
-     * компонент user с загруженной identity. В CLI пользователь — гость,
-     * поэтому о роли судить нельзя; в этом случае проверяем лишь RBAC.
-     *
-     * @param string[] $problems
-     * @return void
-     */
-    protected function printAdminAcl(array &$problems)
-    {
-        $module = Yii::$app->getModule('webguard');
-
-        if ($module === null || !method_exists($module, 'explainAcl')) {
-            return; // админ-модуль не объявлен — проверять нечего
-        }
-
-        $acl = $module->explainAcl();
-
-        $this->stdout("\n3a. Доступ к админке (ACL)\n", Console::FG_YELLOW);
-
-        if ($acl['roles'] === []) {
-            $this->line(true, 'allowedRoles = [] — модуль доступ не ограничивает '
-                . '(контроль на приложении)');
-
-            return;
-        }
-
-        $this->line(true, 'allowedRoles = ' . json_encode($acl['roles'], JSON_UNESCAPED_UNICODE));
-        $this->line(true, 'RBAC (authManager/accessChecker): ' . ($acl['hasRbac'] ? 'настроен' : 'нет'));
-
-        if ($acl['hasRole'] === null) {
-            $this->stdout(
-                "     роль у текущего пользователя не проверить (в CLI пользователь — гость)\n",
-                Console::FG_GREY
-            );
-        } else {
-            $this->line($acl['hasRole'], 'у identity есть свойство role: '
-                . ($acl['hasRole'] ? 'да' : 'НЕТ'));
-        }
-
-        if ($acl['ignorable']) {
-            $this->stdout(
-                "     !!! Ни один способ проверки не сработает: свойства role нет,\n"
-                . "     RBAC не настроен -> /webguard отдаст 403 ВСЕМ.\n"
-                . "     Исправьте одно из двух:\n"
-                . "       'allowedRoles' => []            // контроль оставить приложению\n"
-                . "       'allowedRoles' => ['admin']     // и добавить свойство role\n"
-                . "                                       // или настроить authManager\n",
-                Console::FG_RED
-            );
-
-            $problems[] = 'ACL админки не может пропустить никого: allowedRoles = '
-                . json_encode($acl['roles'], JSON_UNESCAPED_UNICODE)
-                . ', но у identity нет свойства role и authManager не настроен. '
-                . 'Задайте allowedRoles => [] или настройте роль/RBAC.';
-        }
-    }
-
-    /**
      * Печатает состояние синхронизации nginx.
      *
      * Отвечает на вопрос «почему sync-nginx пишет “Синхронизация выключена”».
@@ -381,7 +310,7 @@ class DoctorController extends Controller
 
             $problems[] = 'geoblock_sync_server = 0 в действующих настройках, '
                 . 'поэтому sync-nginx ничего не записывает. Включите '
-                . 'geoblock_sync_server = 1 (в params-local.php или в админке) '
+                . 'geoblock_sync_server = 1 в params-local.php '
                 . 'и выполните yii webguard/clean --cache-only.';
 
             return;
@@ -869,7 +798,7 @@ class DoctorController extends Controller
         if ($log === null || !isset($log->targets)) {
             $this->stdout(
                 "     канал лога 'webguard': компонент log не настроен — события\n"
-                . "     идут только в таблицу webguard_log (журнал в админке).\n",
+                . "     идут только в таблицу webguard_log.\n",
                 Console::FG_GREY
             );
 
@@ -1236,162 +1165,6 @@ class DoctorController extends Controller
             . 'к файлу (location = ' . $uri . ' { root "' . $root . '"; }). '
             . 'Страница будет искаться относительно root сайта, и при несовпадении '
             . 'путей nginx отдаст 404. Перезапишите конфиг: php yii webguard/sync-nginx';
-    }
-
-    /**
-     * Печатает оверрайды настроек, сохранённые в БД (админка), и состояние кэша.
-     *
-     * Это ответ на вопрос «почему моя правка в params не действует».
-     * Две независимые причины, и их важно различать:
-     *
-     *   1. В БД есть строка webguard_setting — Settings::all() накладывает её
-     *      ПОВЕРХ defaults, поэтому значение из админки перебивает params.
-     *   2. В КЭШЕ лежит устаревшая запись оверрайдов. Settings читает оверрайды
-     *      через Yii::$app->cache, и до версии 1.0.1 ключ был константой
-     *      с бесконечным TTL: правка params-local.php не инвалидировала кэш,
-     *      и Settings продолжал отдавать старые значения. Проверено: params=1,
-     *      таблица пуста, а Settings::bool() возвращал false.
-     *
-     * Метод ничего не бросает: до миграции таблицы может не быть.
-     *
-     * @param Settings $settings
-     * @param string[] $problems
-     * @return void
-     */
-    /**
-     * Показывает кастомные правила блокировки и ругается на битые.
-     *
-     * Молча проигнорированное правило — худший вид ошибки в этой настройке:
-     * в конфиге правило есть, защиты нет, и узнать об этом неоткуда. Поэтому
-     * обо всём отброшенном сообщаем в problems.
-     *
-     * @param Settings $settings
-     * @param string[] $problems
-     * @return void
-     */
-    protected function printCustomRules(Settings $settings, array &$problems)
-    {
-        $rules     = $settings->array('custom_rules', []);
-        $callbacks = $settings->array('custom_rules_callbacks', []);
-
-        if ($rules === [] && $callbacks === []) {
-            return; // правила не настроены — шума не добавляем
-        }
-
-        try {
-            $guard = new CustomRuleGuard(
-                Yii::$container->get(Settings::class),
-                Yii::$container->get(Logger::class),
-                Yii::$container->get(Blocker::class),
-                Yii::$container->get(BotCache::class),
-                Yii::$container->get(CaptchaService::class)
-            );
-            $active = $guard->rules();
-            $activeCallbacks = $guard->callbacks();
-            $broken = $guard->problems();
-        } catch (\Exception $e) {
-            $this->line(false, 'кастомные правила: ' . $e->getMessage());
-            $problems[] = 'Не удалось проверить custom_rules: ' . $e->getMessage();
-
-            return;
-        }
-
-        $this->line(true, sprintf(
-            'кастомные правила: активных %d, коллбеков %d, отброшено %d',
-            count($active),
-            count($activeCallbacks),
-            count($broken)
-        ));
-
-        foreach ($active as $rule) {
-            $action = isset($rule['action']) ? (string) $rule['action'] : 'block';
-            $this->stdout(sprintf(
-                "       %-24s action=%-6s условий: %d\n",
-                $rule['name'],
-                $action,
-                count($rule['when'])
-            ), Console::FG_GREY);
-        }
-
-        foreach ($broken as $problem) {
-            $this->stdout('       !! ' . $problem . "\n", Console::FG_RED);
-            $problems[] = 'Кастомное правило отброшено — ' . $problem
-                . '. Оно НЕ действует: проверьте custom_rules в config/webguard.php.';
-        }
-    }
-
-    protected function printDbOverrides(Settings $settings, array &$problems)
-    {
-        if (!Yii::$app->has('db')) {
-            return; // про отсутствие БД скажет раздел 5
-        }
-
-        $diag = $settings->diagnoseOverrides();
-        $rows = $diag['db'];
-
-        if ($rows === []) {
-            $this->stdout(
-                "     в webguard_setting нет оверрайдов — действуют params и дефолты\n",
-                Console::FG_GREY
-            );
-        } else {
-            $this->stdout(
-                '     в БД ' . count($rows) . " оверрайд(ов) — они ПЕРЕБИВАЮТ params:\n",
-                Console::FG_YELLOW
-            );
-
-            foreach ($rows as $key => $value) {
-                $this->stdout('       ' . $key . ' = ' . self::shorten($value) . "\n");
-            }
-
-            $problems[] = 'В таблице webguard_setting есть оверрайды (' . count($rows)
-                . ' шт.) — они перекрывают params. Значения из params-local.php '
-                . 'не действуют для этих ключей, пока оверрайды не удалены.';
-        }
-
-        // Состояние кэша — вторая, менее очевидная причина.
-        if ($diag['stale']) {
-            $this->stdout(
-                "     !!! В КЭШЕ устаревшая запись оверрайдов — она ПЕРЕБИВАЕТ и params, и БД:\n",
-                Console::FG_RED
-            );
-            $this->stdout(
-                '       ' . self::shorten($diag['cached']) . "\n"
-                . "     Сбросьте кэш: yii webguard/clean --cache-only\n",
-                Console::FG_RED
-            );
-
-            $problems[] = 'Кэш оверрайдов настроек устарел — Settings отдаёт значения, '
-                . 'которых нет ни в params, ни в БД. Выполните: '
-                . 'yii webguard/clean --cache-only';
-        } else {
-            $this->stdout(
-                "     кэш оверрайдов актуален (ключ зависит от params)\n",
-                Console::FG_GREY
-            );
-        }
-
-        // Запись под старым ключом (до 1.0.1) уже не читается, но объясняет
-        // симптом «поправил params, а настройка не изменилась».
-        if ($diag['legacy'] !== null) {
-            $this->stdout(
-                "     найдена запись под старым ключом кэша (до 1.0.1): "
-                . self::shorten($diag['legacy']) . "\n"
-                . "     она больше не читается, но почистите кэш, чтобы не путала:\n"
-                . "       yii webguard/clean --cache-only\n",
-                Console::FG_YELLOW
-            );
-        }
-
-        if ($rows !== []) {
-            $this->stdout(
-                "     Чтобы значение из params-local.php вступило в силу, удалите\n"
-                . "     соответствующий оверрайд в админке или напрямую:\n"
-                . "       DELETE FROM webguard_setting WHERE `key` = '<ключ>';\n"
-                . "     после этого: yii webguard/clean --cache-only\n",
-                Console::FG_YELLOW
-            );
-        }
     }
 
     /**
