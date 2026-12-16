@@ -277,6 +277,83 @@ class DoctorController extends Controller
      * @param string[] $problems
      * @return void
      */
+    /**
+     * Показывает кастомные правила блокировки и ругается на битые.
+     *
+     * Молча проигнорированное правило — худший вид ошибки в этой настройке:
+     * в конфиге правило есть, защиты нет, и узнать об этом неоткуда. Поэтому
+     * обо всём отброшенном сообщаем в problems.
+     *
+     * @param Settings $settings
+     * @param string[] $problems
+     * @return void
+     */
+    protected function printCustomRules(Settings $settings, array &$problems)
+    {
+        $rules     = $settings->array('custom_rules', []);
+        $callbacks = $settings->array('custom_rules_callbacks', []);
+
+        if ($rules === [] && $callbacks === []) {
+            return; // правила не настроены — шума не добавляем
+        }
+
+        try {
+            $guard = new CustomRuleGuard(
+                Yii::$container->get(Settings::class),
+                Yii::$container->get(Logger::class),
+                Yii::$container->get(Blocker::class),
+                Yii::$container->get(BotCache::class),
+                Yii::$container->get(CaptchaService::class)
+            );
+            $active = $guard->rules();
+            $activeCallbacks = $guard->callbacks();
+            $broken = $guard->problems();
+        } catch (\Exception $e) {
+            $this->line(false, 'кастомные правила: ' . $e->getMessage());
+            $problems[] = 'Не удалось проверить custom_rules: ' . $e->getMessage();
+
+            return;
+        }
+
+        $this->line(true, sprintf(
+            'кастомные правила: активных %d, коллбеков %d, отброшено %d',
+            count($active),
+            count($activeCallbacks),
+            count($broken)
+        ));
+
+        foreach ($active as $rule) {
+            $action = isset($rule['action']) ? (string) $rule['action'] : 'block';
+            $this->stdout(sprintf(
+                "       %-24s action=%-6s условий: %d\n",
+                $rule['name'],
+                $action,
+                count($rule['when'])
+            ), Console::FG_GREY);
+        }
+
+        foreach ($broken as $problem) {
+            $this->stdout('       !! ' . $problem . "\n", Console::FG_RED);
+            $problems[] = 'Кастомное правило отброшено — ' . $problem
+                . '. Оно НЕ действует: проверьте custom_rules в config/webguard.php.';
+        }
+    }
+
+    /**
+     * Печатает состояние синхронизации nginx.
+     *
+     * Отвечает на вопрос «почему sync-nginx пишет “Синхронизация выключена”».
+     * Сообщение печатается, когда NginxSync::sync() вернул executed=false,
+     * а это происходит при geoblock_sync_server = 0. Значение читается через
+     * Settings, то есть с учётом оверрайдов и кэша — поэтому в отчёте оно
+     * может расходиться с params.
+     *
+     * Дополнительно проверяем записываемость каталогов: без прав на запись
+     * команда отработает, но файлы не создастся.
+     *
+     * @param string[] $problems
+     * @return void
+     */
     protected function printSyncStatus(array &$problems)
     {
         $this->stdout("\n7. Синхронизация nginx\n", Console::FG_YELLOW);
