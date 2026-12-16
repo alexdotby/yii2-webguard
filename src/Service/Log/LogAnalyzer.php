@@ -545,9 +545,11 @@ class LogAnalyzer
         }
 
         // Динамические префиксы: GEOBLOCK_<COUNTRY>, FAKEBOT_<BOT>,
-        // WHITELIST_<RULE> и NGINX_<STATUS> — последние ставит сам
-        // LogParser при разборе access-лога, это не коды приложения.
-        foreach (['GEOBLOCK_', 'FAKEBOT_', 'WHITELIST_', 'BLACKLIST_', 'BOT_', 'NGINX_'] as $prefix) {
+        // WHITELIST_<RULE>, CUSTOM_<ИМЯ ПРАВИЛА> и NGINX_<STATUS> —
+        // последний ставит сам LogParser при разборе access-лога.
+        // Имена правил задаёт пользователь, поэтому перечислить их заранее
+        // нельзя: код считается известным по префиксу.
+        foreach (['GEOBLOCK_', 'FAKEBOT_', 'WHITELIST_', 'BLACKLIST_', 'BOT_', 'CUSTOM_', 'NGINX_'] as $prefix) {
             if (strncmp($event, $prefix, strlen($prefix)) === 0) {
                 return false;
             }
