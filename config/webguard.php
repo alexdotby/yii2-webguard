@@ -217,38 +217,86 @@ return [
     //  Кастомные правила блокировки
     // -----------------------------------------------------------------
     //
-    // Проверяются последним шагом конвейера — после проверки ботов, когда
-    // уже известно, подтверждён ли бот по DNS/WHOIS/range.
+    // По умолчанию СПИСОК ПУСТ: правила ничего не блокируют, пока вы их не
+    // добавите. Проверяются последним шагом конвейера — после проверки
+    // ботов, когда уже известно, подтверждён ли бот по DNS/WHOIS/range.
     //
     // Правило — массив:
-    //   name    — латиница (уйдёт в код события CUSTOM_<ИМЯ>), до 29 символов
-    //   enabled — 0/1
-    //   action  — block (по умолчанию) | log (только запись в журнал)
-    //   when    — условия, объединяются по AND; внутри списка — по OR
     //
-    // Условия: referrer_domain_in, referrer_domain_not_in, referrer_empty,
-    // bot_in, bot_not_in, is_bot, is_bot_verified, is_bot_fake, country_in,
-    // country_not_in, ip_in, ip_not_in, ua_contains, ua_not_contains,
-    // ua_matches, path_contains, path_not_contains, extension_in.
+    //   'name'    => 'ref_google_fake',
+    //       Латиница, до 23 символов. Уходит в код события как
+    //       CUSTOM_REF_GOOGLE_FAKE. Предел 23 = 30 (длина колонки event)
+    //       минус 7 (префикс CUSTOM_). Длиннее — правило отбрасывается,
+    //       doctor сообщает об этом. Делайте имя говорящим: в журнале
+    //       видно ТОЛЬКО код события, не имя правила.
     //
-    // Пример ниже закрывает подделку реферера: клиент пришёл якобы из
-    // Google, но проверку бота не прошёл — значит, Referer подделан.
-    'custom_rules' => [
-        [
-            'name' => 'ref_google_fake',
-            'enabled' => 1,
-            'action' => 'block',
-            'when' => [
-                // Домен реферера — google.com или любой его поддомен
-                // (www. отбрасывается при сравнении).
-                'referrer_domain_in' => ['google.com', 'google.ru', 'google.by'],
-                // UA назвался ботом...
-                'is_bot' => 1,
-                // ...но проверку по range/DNS/WHOIS не прошёл.
-                'is_bot_verified' => 0,
-            ],
-        ],
-    ],
+    //   'enabled' => 1,
+    //       0 — выключить правило, не удаляя его. Можно не указывать,
+    //       тогда правило включено.
+    //
+    //   'action'  => 'block',
+    //       'block'   — заблокировать (или капча, если captcha_enabled);
+    //       'log'     — ТОЛЬКО запись в журнал, запрос пропускается;
+    //       'captcha' — то же, что block: капча при captcha_enabled.
+    //       Начинайте с 'log': посмотрите в журнале, что попадает под
+    //       правило, и лишь потом ставьте 'block'.
+    //
+    //   'when'    => [ ... ],
+    //       Условия. Между собой — AND (все должны выполниться),
+    //       внутри списка значений — OR (достаточно одного).
+    //
+    // Условия и что они проверяют:
+    //
+    //   'referrer_domain_in'     => ['google.com', 'google.ru']
+    //       Домен из Referer. 'www.' отбрасывается, регистр не важен.
+    //       Пустой Referer условие НЕ проходит — прямые заходы не попадут.
+    //   'referrer_domain_not_in' => ['example.com']
+    //       Обратное к предыдущему.
+    //   'referrer_empty'         => 1
+    //       1 — Referer пуст, 0 — непуст.
+    //   'bot_in' / 'bot_not_in'  => ['googlebot', 'bingbot']
+    //       Имя бота, извлечённое из User-Agent. Пусто у обычных браузеров.
+    //   'is_bot'                 => 1
+    //       UA опознан как поисковый бот из botdetect_known_bots.
+    //       Отличается от 'bot_in': здесь проверка по списку knownBots.
+    //   'is_bot_verified'        => 0
+    //       Бот подтверждён по range= / DNS / WHOIS. Ключевой признак:
+    //       'is_bot' => 1 вместе с 'is_bot_verified' => 0 означает, что
+    //       клиент НАЗВАЛСЯ ботом, но проверку не прошёл — подделка.
+    //   'is_bot_fake'            => 1
+    //       WHOIS прямо сказал, что сеть принадлежит другому оператору.
+    //   'country_in' / 'country_not_in' => ['RU', 'BY']
+    //       Код страны из geoip, верхний регистр.
+    //   'ip_in' / 'ip_not_in'    => ['1.2.3.4', '10.0.0.0/8']
+    //       Отдельный IP или CIDR. IPv4.
+    //   'ua_contains' / 'ua_not_contains' => ['curl', 'python-requests']
+    //       Подстрока в User-Agent, регистр не важен.
+    //   'ua_matches'             => ['#^Mozilla/5\.0 \(compatible;#i']
+    //       Регулярка (можно список). Битый шаблон игнорируется.
+    //   'path_contains' / 'path_not_contains' => ['/catalog/']
+    //       Подстрока в пути запроса без query string.
+    //   'extension_in'           => ['php', 'xml']
+    //       Расширение запрошенного файла, без точки.
+    //
+    // Неизвестное условие считается НЕвыполненным: правило пропустит
+    // запрос. Ошибка в конфиге не должна блокировать живых посетителей,
+    // но doctor назовёт её дословно — проверяйте после правки.
+    //
+    // Пример (раскомментируйте, предварительно поставив 'action' => 'log'):
+    // закрывает подделку реферера — клиент пришёл якобы из Google, но
+    // проверку бота не прошёл.
+    //
+    // [
+    //     'name' => 'ref_google_fake',
+    //     'enabled' => 1,
+    //     'action' => 'log',
+    //     'when' => [
+    //         'referrer_domain_in' => ['google.com', 'google.ru', 'google.by'],
+    //         'is_bot' => 1,
+    //         'is_bot_verified' => 0,
+    //     ],
+    // ],
+    'custom_rules' => [],
 
     /**
      * Коллбеки для логики, которую условиями не выразить.
@@ -257,17 +305,20 @@ return [
      * в JSON, поэтому в БД такие правила не сохранить.
      *
      * Сигнатура: function (array $props) { return bool; }
-     * $props: ip, user_agent, country, referrer, referrer_domain, uri, path,
-     *         extension, bot, is_bot, is_bot_verified, is_bot_unknown,
+     *
+     * $props: ip, user_agent, country, referrer, referrer_domain, uri,
+     *         path, extension, bot, is_bot, is_bot_verified, is_bot_unknown,
      *         is_bot_fake, bot_source, params.
      *
      * Возврат true — блокировать с событием CUSTOM_<ИМЯ>.
+     * Имя ключа — то же ограничение, до 23 символов латиницы.
+     *
+     * Пример:
+     * 'slow_scanner' => function (array $props) {
+     *     return $props['bot'] === 'curl' && $props['country'] !== 'RU';
+     * },
      */
-    'custom_rules_callbacks' => [
-        // 'slow_scanner' => function (array $props) {
-        //     return $props['params'] === [] && $props['extension'] === '';
-        // },
-    ],
+    'custom_rules_callbacks' => [],
 
     // -----------------------------------------------------------------
     //  Логирование
