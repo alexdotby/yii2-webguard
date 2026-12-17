@@ -213,7 +213,17 @@ class CustomRuleGuard extends BaseGuard
                 continue;
             }
 
-            $this->blockOrCaptcha($this->eventCode($event), $this->logData($props, $rule['name']));
+            // 'captcha' — показать капчу (если настроена, иначе жёсткий блок);
+            // 'block' и всё остальное — ЖЁСТКИЙ блок, без капчи. Иначе
+            // action=block показывал бы капчу, когда captcha_enabled=1,
+            // и «жёсткое» правило переставало бы быть жёстким.
+            if ($action === 'captcha') {
+                $this->blockOrCaptcha($this->eventCode($event), $this->logData($props, $rule['name']));
+
+                return false;
+            }
+
+            $this->blocker->block($this->eventCode($event), null, $this->logData($props, $rule['name']));
 
             return false;
         }
