@@ -101,6 +101,16 @@ class CustomRuleContext
     public $isGeoAllowed = true;
 
     /**
+     * @var bool Выполнялась ли гео-блокировка на момент сборки контекста.
+     *
+     * false для ранних правил. Одно только is_geo_allowed = true ничего не
+     * значит: это значение по умолчанию, а не результат проверки. Правило,
+     * которому важна страна, должно убедиться, что geo_checked = true, —
+     * иначе оно примет «не проверяли» за «проверили и пропустили».
+     */
+    public $geoChecked = true;
+
+    /**
      * @var bool Гео-блокировка ВЫКЛЮЧЕНА (geoblock_enabled = 0).
      *
      * Отдельный признак: «пропущен» и «проверка не выполнялась» — разные
@@ -158,6 +168,7 @@ class CustomRuleContext
             'bot_source' => $this->botSource,
             'bot_checked' => $this->botChecked,
             'is_geo_allowed' => $this->isGeoAllowed,
+            'geo_checked' => $this->geoChecked,
             'is_geo_disabled' => $this->isGeoDisabled,
             'is_geo_bot_bypass' => $this->isGeoBotBypass,
             'is_geo_country_missing' => $this->isGeoCountryMissing,

@@ -308,14 +308,38 @@ class CustomRuleGuard extends BaseGuard
             return [];
         }
 
+        // В раннем режиме is_geo_allowed — значение по умолчанию, а не
+        // вердикт гео-блокировки: она выполняется ниже по конвейеру.
+        // Показывать его в дампе нельзя — «не проверяли» выглядело бы как
+        // «проверили и пропустили», и по этому дампу принимали бы решения.
+        if (isset($props['geo_checked']) && $props['geo_checked'] === false) {
+            unset($props['is_geo_allowed'], $props['geo_reason'],
+                $props['is_geo_disabled'], $props['is_geo_bot_bypass'],
+                $props['is_geo_country_missing']);
+        }
+
         // Ключи, которые уже есть в колонках webguard_log.
         foreach (['ip', 'user_agent', 'country', 'referrer', 'uri'] as $dupe) {
             unset($props[$dupe]);
         }
 
+        // Флаги «проверка выполнена» сохраняем до очистки: dropEmpty()
+        // вырезает false, а именно значение false здесь и несёт смысл —
+        // «данных нет». Без них дамп не отличить от полного.
+        $markers = [];
+
+        foreach (['bot_checked', 'geo_checked'] as $marker) {
+            if (array_key_exists($marker, $props)) {
+                $markers[$marker] = (bool) $props[$marker];
+                unset($props[$marker]);
+            }
+        }
+
         $props = $this->dropEmpty($props);
 
-        return $props === [] ? [] : ['props' => $props];
+        return $props === [] && $markers === []
+            ? []
+            : ['props' => $markers + $props];
     }
 
     /**
@@ -509,11 +533,12 @@ class CustomRuleGuard extends BaseGuard
 
         if ($this->early) {
             $prop->botChecked = false;
+            $prop->geoChecked = false;
 
             // Гео-блокировка в раннем режиме ещё не выполнялась: она идёт
-            // ниже. is_geo_* оставляем по умолчанию (пропуск), чтобы правило
-            // не приняло «не проверяли» за «проверили и пропустили».
-            $prop->isGeoAllowed = true;
+            // ниже. Значение isGeoAllowed остаётся как есть (true) только
+            // ради обратной совместимости условий — но geo_checked = false
+            // прямо говорит, что это «не проверяли», а не вердикт.
             $prop->geoReason = '';
 
             return $prop;
