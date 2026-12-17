@@ -459,6 +459,13 @@ class Webguard extends Component implements BootstrapInterface
             return;
         }
 
+        // --- 2a. Ранние кастомные правила ------------------------------
+        // Выше белого списка: нужны, чтобы видеть запросы, которые иначе
+        // пропускались бы по рефереру/IP/UTM, не доходя до проверок.
+        // Ниже куки _bypass и верификации капчи — иначе прошедший капчу
+        // получал бы блокировку снова и снова (цикл капча -> блок -> капча).
+        $custom->checkEarly($ctx);
+
         // --- 3. URL-чёрный список (приоритетнее белого IP) -------------
         // URL из белого списка — исключение, пропускается.
         $urlWhitelisted = $settings->bool('wl_url_enabled') && $whitelist->matchesUrl($ctx);
@@ -523,6 +530,22 @@ class Webguard extends Component implements BootstrapInterface
         BlacklistGuard $blacklist
     ) {
         $reasons = [];
+
+        // --- 2a. Ранние кастомные правила ------------------------------
+        // Наблюдатель обязан повторять приоритеты реального конвейера:
+        // если правило сработало бы здесь, оно прервало бы запрос раньше
+        // белого списка, и все причины ниже просто не возникли бы.
+        $early = Yii::$container->get(CustomRuleGuard::class);
+
+        foreach ($early->earlyMatches($ctx) as $name) {
+            $reasons[] = 'CUSTOM_' . strtoupper($name);
+        }
+
+        if ($reasons !== []) {
+            $logger->event('DRYRUN_BLOCK', 'Would block: ' . implode(', ', $reasons), ['reasons' => $reasons]);
+
+            return;
+        }
 
         // --- 3. URL-чёрный список (приоритетнее белого списка) ----------
         $urlWhitelisted = $settings->bool('wl_url_enabled') && $whitelist->matchesUrl($ctx);

@@ -127,6 +127,16 @@ class CustomRuleContext
     public $geoReason = '';
 
     /**
+     * @var bool Выполнена ли проверка бота на момент сборки контекста.
+     *
+     * false для ранних правил: они работают ДО BotdetectGuard, поэтому
+     * is_bot_verified там всегда false — это «не проверяли», а не «не прошёл».
+     * Без этого различия условие is_bot => 1 + is_bot_verified => 0
+     * сработало бы на всех ботах без исключения.
+     */
+    public $botChecked = true;
+
+    /**
      * @return array<string, mixed> Представление для коллбека и JSON
      */
     public function toArray()
@@ -146,6 +156,7 @@ class CustomRuleContext
             'is_bot_unknown' => $this->isBotUnknown,
             'is_bot_fake' => $this->isBotFake,
             'bot_source' => $this->botSource,
+            'bot_checked' => $this->botChecked,
             'is_geo_allowed' => $this->isGeoAllowed,
             'is_geo_disabled' => $this->isGeoDisabled,
             'is_geo_bot_bypass' => $this->isGeoBotBypass,

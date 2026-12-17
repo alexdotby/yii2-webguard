@@ -74,12 +74,23 @@ class CustomRuleGuard extends BaseGuard
         'path_contains',
         'path_not_contains',
         'extension_in',
+        'query_key_exists',
+        'query_key_absent',
+        'query_value_contains',
     ];
 
     /**
      * @var BotCache
      */
     protected $cache;
+
+    /**
+     * @var bool Ранний режим: правила проверяются ДО белого списка.
+     *
+     * В этом режиме не собираются данные о боте (BotdetectGuard ещё не
+     * отработал) и берётся другой набор правил — custom_rules_early.
+     */
+    protected $early = false;
 
     /**
      * @param Settings            $settings
@@ -108,12 +119,69 @@ class CustomRuleGuard extends BaseGuard
      * @param RequestContext $ctx
      * @return bool всегда false: блокировка не возвращает управление
      */
+    /**
+     * Проверяет запрос по ранним правилам — до белого списка.
+     *
+     * Отличия от обычного check():
+     *   - берётся набор custom_rules_early;
+     *   - данные о боте не собираются: обработчик ботов ещё не работал,
+     *     поэтому is_bot_verified был бы false у всех подряд;
+     *   - коллбеки не вызываются: они получают полный $props, а здесь его
+     *     часть недоступна.
+     *
+     * @param RequestContext $ctx
+     * @return bool всегда false
+     */
+    public function checkEarly(RequestContext $ctx)
+    {
+        $this->early = true;
+
+        try {
+            return $this->check($ctx);
+        } finally {
+            $this->early = false;
+        }
+    }
+
+    /**
+     * Возвращает имена ранних правил, которые сработали бы на этом запросе.
+     *
+     * Для dry-run: наблюдатель обязан показать то же, что сделал бы реальный
+     * конвейер, но НЕ блокировать и не писать события срабатывания.
+     *
+     * @param RequestContext $ctx
+     * @return string[]
+     */
+    public function earlyMatches(RequestContext $ctx)
+    {
+        $this->early = true;
+
+        try {
+            $prop  = $this->buildContext($ctx);
+            $names = [];
+
+            foreach ($this->rules() as $rule) {
+                if ($this->ruleMatches($rule, $prop)) {
+                    $names[] = $rule['name'];
+                }
+            }
+
+            return $names;
+        } finally {
+            $this->early = false;
+        }
+    }
+
     public function check(RequestContext $ctx)
     {
         $prop = $this->buildContext($ctx);
         $props = $prop->toArray();
 
-        foreach ($this->callbacks() as $name => $callback) {
+        // Коллбеки в раннем режиме НЕ вызываются: они получают полный $props,
+        // а на этом этапе данных о боте и геоблоке ещё нет. Коллбек, который
+        // смотрит на is_bot_verified, принял бы «не проверяли» за «не прошёл»
+        // и заблокировал бы весь поисковый трафик.
+        foreach ($this->early ? [] : $this->callbacks() as $name => $callback) {
             if (call_user_func($callback, $props) === true) {
                 $this->blockOrCaptcha('CUSTOM_' . strtoupper($name), $this->logData($props, $name));
 
@@ -288,7 +356,8 @@ class CustomRuleGuard extends BaseGuard
      */
     public function rules()
     {
-        $rules = $this->settings->array('custom_rules', []);
+        $key   = $this->early ? 'custom_rules_early' : 'custom_rules';
+        $rules = $this->settings->array($key, []);
         $result = [];
 
         foreach ($rules as $rule) {
@@ -417,7 +486,26 @@ class CustomRuleGuard extends BaseGuard
         $prop->params = $ctx->getParams();
         $prop->query = $ctx->getQuery();
 
+        // В раннем режиме проверка бота ещё не выполнялась: BotdetectGuard
+        // идёт ниже по конвейеру. Заполнить поля можно, но is_bot_verified
+        // окажется false у ВСЕХ — включая настоящих ботов, поэтому правило
+        // вида is_bot => 1 + is_bot_verified => 0 поймало бы весь поисковый
+        // трафик. Честнее не заполнять вовсе: bot_checked = false скажет
+        // правилу, что данных нет.
         $knownBots = Csv::knownBots($this->settings->string('botdetect_known_bots', ''));
+
+        if ($this->early) {
+            $prop->botChecked = false;
+
+            // Гео-блокировка в раннем режиме ещё не выполнялась: она идёт
+            // ниже. is_geo_* оставляем по умолчанию (пропуск), чтобы правило
+            // не приняло «не проверяли» за «проверили и пропустили».
+            $prop->isGeoAllowed = true;
+            $prop->geoReason = '';
+
+            return $prop;
+        }
+
         $bot = BotMatcher::detectBot($ctx->getUserAgent(), $knownBots);
 
         if ($bot !== null) {
@@ -631,9 +719,74 @@ class CustomRuleGuard extends BaseGuard
             case 'extension_in':
                 return $this->inList($prop->extension, $expected, false);
 
+            // Параметры-массивы разворачиваются в ключи с индексами, поэтому
+            // теговый фильтр ?tag[0]=49 проверяется ключом 'tag[0]'.
+            case 'query_key_exists':
+                return $this->queryKeyAny($prop->query, $expected, true);
+
+            case 'query_key_absent':
+                return $this->queryKeyAny($prop->query, $expected, false);
+
+            case 'query_value_contains':
+                return $this->queryValueAny($prop->query, $expected);
+
             default:
                 return false;
         }
+    }
+
+    /**
+     * Есть ли в query хотя бы один из перечисленных ключей.
+     *
+     * Проверяется наличие КЛЮЧА, а не значения: пустой параметр
+     * (?tag=) считается присутствующим — он всё равно часть фильтра.
+     *
+     * @param array<string, string> $query
+     * @param mixed                 $keys
+     * @param bool                  $exists true — ищем наличие, false — отсутствие
+     * @return bool
+     */
+    protected function queryKeyAny(array $query, $keys, $exists)
+    {
+        if (!is_array($keys) || $keys === []) {
+            return false;
+        }
+
+        foreach ($keys as $key) {
+            $key = (string) $key;
+
+            if ($key !== '' && array_key_exists($key, $query) === $exists) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Содержит ли значение какого-либо query-параметра подстроку из списка.
+     *
+     * @param array<string, string> $query
+     * @param mixed                 $needles
+     * @return bool
+     */
+    protected function queryValueAny(array $query, $needles)
+    {
+        if (!is_array($needles) || $needles === []) {
+            return false;
+        }
+
+        foreach ($query as $value) {
+            foreach ($needles as $needle) {
+                $needle = (string) $needle;
+
+                if ($needle !== '' && stripos((string) $value, $needle) !== false) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
