@@ -31,6 +31,7 @@ namespace alexdotby\webguard\Guard;
 
 use alexdotby\webguard\Dto\CustomRuleContext;
 use alexdotby\webguard\Dto\RequestContext;
+use alexdotby\webguard\Guard\GeoblockGuard;
 use alexdotby\webguard\Service\Blocker;
 use alexdotby\webguard\Service\BotCache;
 use alexdotby\webguard\Service\CaptchaService;
@@ -443,10 +444,22 @@ class CustomRuleGuard extends BaseGuard
                 continue;
             }
 
-            foreach (array_keys($rule['when']) as $condition) {
+            foreach ($rule['when'] as $condition => $expected) {
                 if (!in_array($condition, self::$conditions, true)) {
                     $problems[] = $where . ': неизвестное условие \'' . $condition
                         . '\' — правило пропущено';
+                    continue;
+                }
+
+                // Страны: опечатка в имени пресета дала бы пустой список,
+                // и условие молча не сработало бы (или сработало бы всегда,
+                // если бы не защита в conditionMatches).
+                if ($condition === 'country_in' || $condition === 'country_not_in') {
+                    if (GeoblockGuard::resolveCountries($expected) === []) {
+                        $problems[] = $where . ': ' . $condition . ' — пустой список стран. '
+                            . 'Проверьте значение ' . json_encode($expected, JSON_UNESCAPED_UNICODE)
+                            . '; известные пресеты: ' . implode(', ', array_keys(GeoblockGuard::PRESETS));
+                    }
                 }
             }
         }
@@ -677,11 +690,26 @@ class CustomRuleGuard extends BaseGuard
             case 'is_bot_fake':
                 return $this->toBool($expected) === $prop->isBotFake;
 
+            // Значение может быть списком кодов, именем пресета
+            // ('cis_border') или 'preset:cis_border'. Разворачивает
+            // GeoblockGuard::resolveCountries() — единый источник пресетов.
+            //
+            // Пустой результат (опечатка в имени пресета) считается
+            // НЕвыполненным условием в обе стороны. Иначе country_not_in
+            // с опечаткой 'cis_bordr' давал бы !false = true и блокировал
+            // весь трафик: правило выглядело бы настроенным, а на деле
+            // рубило бы всех подряд.
             case 'country_in':
-                return $this->inList($prop->country, $expected, true);
-
             case 'country_not_in':
-                return !$this->inList($prop->country, $expected, true);
+                $list = GeoblockGuard::resolveCountries($expected);
+
+                if ($list === []) {
+                    return false;
+                }
+
+                $hit = $this->inList($prop->country, $list, true);
+
+                return $condition === 'country_in' ? $hit : !$hit;
 
             case 'is_geo_allowed':
                 return $this->toBool($expected) === $prop->isGeoAllowed;

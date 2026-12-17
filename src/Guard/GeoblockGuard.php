@@ -36,6 +36,55 @@ class GeoblockGuard extends BaseGuard
     ];
 
     /**
+     * Разворачивает значение в список стран, понимая пресеты.
+     *
+     * Понимает три формы:
+     *
+     *   'cis_border'         — имя пресета из self::PRESETS;
+     *   'preset:cis_border'  — то же, но явно (на случай совпадения имён);
+     *   'RU,BY,KZ'           — обычный список через запятую;
+     *   ['RU', 'BY']         — список массивом.
+     *
+     * Отличие пресета от кода страны: код страны — ровно две буквы.
+     * Поэтому 'RU' трактуется как страна, а 'cis' — как пресет.
+     * Неизвестное имя возвращается как есть: правило просто не совпадёт,
+     * и doctor назовёт его при проверке.
+     *
+     * @param mixed $value
+     * @return string[] Коды стран в верхнем регистре
+     */
+    public static function resolveCountries($value)
+    {
+        if (is_array($value)) {
+            return RequestContext::countries(implode(',', array_map('strval', $value)));
+        }
+
+        $value = trim((string) $value);
+
+        if ($value === '') {
+            return [];
+        }
+
+        // Явная форма: 'preset:cis_border'.
+        if (stripos($value, 'preset:') === 0) {
+            $name = substr($value, 7);
+
+            return isset(self::PRESETS[$name])
+                ? RequestContext::countries(self::PRESETS[$name])
+                : [];
+        }
+
+        // Неявная: имя без запятой и не код страны (код — ровно 2 буквы).
+        if (strpos($value, ',') === false && !preg_match('/^[A-Za-z]{2}$/', $value)) {
+            return isset(self::PRESETS[$value])
+                ? RequestContext::countries(self::PRESETS[$value])
+                : [];
+        }
+
+        return RequestContext::countries($value);
+    }
+
+    /**
      * @param Settings            $settings
      * @param Logger              $logger
      * @param Blocker             $blocker
