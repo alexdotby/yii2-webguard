@@ -61,15 +61,16 @@ abstract class BaseGuard extends Component implements GuardInterface
      * Если captcha_enabled=1, но ключи не заданы, происходит fallback на
      * жёсткую блокировку (поведение Joomla-плагина сохранено).
      *
-     * @param string $event
+     * @param string               $event
+     * @param array<string, mixed> $data  Дополнительные данные для журнала (JSON)
      * @return void
      */
-    protected function blockOrCaptcha($event)
+    protected function blockOrCaptcha($event, array $data = [])
     {
         if ($this->settings->bool('captcha_enabled') && $this->captcha !== null && $this->captcha->isConfigured()) {
-            $this->blocker->blockWithCaptcha($event);
+            $this->blocker->blockWithCaptcha($event, null, $data);
         }
 
-        $this->blocker->block($event);
+        $this->blocker->block($event, null, $data);
     }
 }

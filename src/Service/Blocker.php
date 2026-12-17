@@ -68,13 +68,13 @@ class Blocker extends Component
      * @param string|null $template Шаблон (по умолчанию — block_page_template)
      * @return void
      */
-    public function block($event, $template = null)
+    public function block($event, $template = null, array $data = [])
     {
         if ($template === null) {
             $template = $this->settings->string('block_page_template', '<p>Доступ ограничен.</p>');
         }
 
-        $this->send($event, BlockHtml::withoutCaptcha($template));
+        $this->send($event, BlockHtml::withoutCaptcha($template), $data);
     }
 
     /**
@@ -87,7 +87,7 @@ class Blocker extends Component
      * @param string|null $template
      * @return void
      */
-    public function blockWithCaptcha($event, $template = null)
+    public function blockWithCaptcha($event, $template = null, array $data = [])
     {
         if ($template === null) {
             $template = $this->settings->string('block_page_template', '<p>Доступ ограничен.</p>');
@@ -97,7 +97,7 @@ class Blocker extends Component
             ? $this->captcha->widget()
             : '<!-- SmartCaptcha not configured -->';
 
-        $this->send($event, BlockHtml::withCaptcha($template, $widget));
+        $this->send($event, BlockHtml::withCaptcha($template, $widget), $data);
     }
 
     /**
@@ -107,9 +107,9 @@ class Blocker extends Component
      * @param string $html
      * @return void
      */
-    protected function send($event, $html)
+    protected function send($event, $html, array $data = [])
     {
-        $this->logger->event($event, 'Blocked');
+        $this->logger->event($event, 'Blocked', $data);
 
         $status = BlockHtml::normalizeStatus($this->settings->int('block_http_status', 403));
 

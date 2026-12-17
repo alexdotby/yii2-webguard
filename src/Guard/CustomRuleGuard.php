@@ -115,7 +115,7 @@ class CustomRuleGuard extends BaseGuard
 
         foreach ($this->callbacks() as $name => $callback) {
             if (call_user_func($callback, $props) === true) {
-                $this->blockOrCaptcha('CUSTOM_' . strtoupper($name));
+                $this->blockOrCaptcha('CUSTOM_' . strtoupper($name), $this->logData($props));
 
                 return false;
             }
@@ -137,18 +137,107 @@ class CustomRuleGuard extends BaseGuard
                 // Нужно, чтобы обкатать условие на живом трафике.
                 $this->logger->event(
                     'CUSTOM_' . strtoupper($rule['name']),
-                    'Custom rule matched (log only): ' . $this->describe($rule, $prop)
+                    'Custom rule matched (log only): ' . $this->describe($rule, $prop),
+                    $this->logData($props)
                 );
 
                 continue;
             }
 
-            $this->blockOrCaptcha($this->eventCode($event));
+            $this->blockOrCaptcha($this->eventCode($event), $this->logData($props));
 
             return false;
         }
 
+        // Режим 'always': пишем дамп даже когда ни одно правило не совпало.
+        // Отдельным событием, чтобы не путать со срабатыванием.
+        if ($this->logMode() === 'always') {
+            $this->logger->event(
+                'CUSTOM_NO_MATCH',
+                'Custom rules did not match',
+                $this->logData($props)
+            );
+        }
+
         return false;
+    }
+
+    /**
+     * Режим записи свойств: matched|always|0.
+     *
+     * @return string
+     */
+    protected function logMode()
+    {
+        $mode = $this->settings->get('custom_rules_log_props', 'matched');
+
+        if (is_bool($mode)) {
+            return $mode ? 'matched' : '';
+        }
+
+        $mode = strtolower(trim((string) $mode));
+
+        return in_array($mode, ['matched', 'always'], true) ? $mode : '';
+    }
+
+    /**
+     * Готовит данные для журнала.
+     *
+     * Возвращает [] когда запись выключена или правило не сработало (режим
+     * matched). Иначе — очищенный дамп: без пустых значений и без того, что
+     * уже лежит в отдельных колонках журнала (ip, страна, user_agent, url,
+     * referrer). Иначе каждая запись дублировала бы половину строки и весила
+     * вдвое больше.
+     *
+     * @param array<string, mixed> $props
+     * @return array<string, mixed>
+     */
+    protected function logData(array $props)
+    {
+        if ($this->logMode() === '') {
+            return [];
+        }
+
+        // Ключи, которые уже есть в колонках webguard_log.
+        foreach (['ip', 'user_agent', 'country', 'referrer', 'uri'] as $dupe) {
+            unset($props[$dupe]);
+        }
+
+        $props = $this->dropEmpty($props);
+
+        return $props === [] ? [] : ['props' => $props];
+    }
+
+    /**
+     * Убирает пустые значения рекурсивно.
+     *
+     * Пустыми считаются '', null, [], false. Ноль и '0' СОХРАНЯЮТСЯ: это
+     * осмысленные значения (например, is_geo_allowed = false несёт смысл,
+     * но false отбрасывается как «нет данных» — для флагов это верно,
+     * так как все флаги здесь по умолчанию false).
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    protected function dropEmpty(array $values)
+    {
+        $result = [];
+
+        foreach ($values as $key => $value) {
+            if (is_array($value)) {
+                $value = $this->dropEmpty($value);
+
+                if ($value === []) {
+                    continue;
+                }
+            } elseif ($value === '' || $value === null || $value === false) {
+                continue;
+            }
+
+            $result[$key] = $value;
+        }
+
+        return $result;
     }
 
     /**
