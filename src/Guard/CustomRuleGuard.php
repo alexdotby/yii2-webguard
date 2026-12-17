@@ -451,40 +451,14 @@ class CustomRuleGuard extends BaseGuard
     {
         $problems = [];
 
-        foreach ($this->settings->array('custom_rules', []) as $i => $rule) {
-            $where = 'custom_rules[' . $i . ']';
-
-            if (!is_array($rule)) {
-                $problems[] = $where . ': правило не массив — пропущено';
-                continue;
-            }
-
-            if (!isset($rule['name']) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', (string) $rule['name'])) {
-                $problems[] = $where . ': имя отсутствует, не латиница или длиннее 23 символов — пропущено';
-            }
-
-            if (!isset($rule['when']) || !is_array($rule['when']) || $rule['when'] === []) {
-                $problems[] = $where . ': нет непустого блока when — пропущено';
-                continue;
-            }
-
-            foreach ($rule['when'] as $condition => $expected) {
-                if (!in_array($condition, self::$conditions, true)) {
-                    $problems[] = $where . ': неизвестное условие \'' . $condition
-                        . '\' — правило пропущено';
-                    continue;
-                }
-
-                // Страны: опечатка в имени пресета дала бы пустой список,
-                // и условие молча не сработало бы (или сработало бы всегда,
-                // если бы не защита в conditionMatches).
-                if ($condition === 'country_in' || $condition === 'country_not_in') {
-                    if (GeoblockGuard::resolveCountries($expected) === []) {
-                        $problems[] = $where . ': ' . $condition . ' — пустой список стран. '
-                            . 'Проверьте значение ' . json_encode($expected, JSON_UNESCAPED_UNICODE)
-                            . '; известные пресеты: ' . implode(', ', array_keys(GeoblockGuard::PRESETS));
-                    }
-                }
+        // Проверяются ОБА набора: ранние правила раньше не попадали сюда,
+        // и отброшенное правило молчало — в конфиге оно есть, защиты нет,
+        // и узнать об этом было неоткуда. Так, имя длиннее 23 символов
+        // (колонка event вмещает 30, префикс CUSTOM_ занимает 7) тихо
+        // выключало правило.
+        foreach (['custom_rules', 'custom_rules_early'] as $key) {
+            foreach ($this->settings->array($key, []) as $i => $rule) {
+                $problems = array_merge($problems, $this->ruleProblems($rule, $key . '[' . $i . ']'));
             }
         }
 
@@ -496,6 +470,53 @@ class CustomRuleGuard extends BaseGuard
 
             if (!is_callable($callback)) {
                 $problems[] = 'custom_rules_callbacks[\'' . $name . '\']: не callable — пропущено';
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Проверяет одно правило и возвращает найденные проблемы.
+     *
+     * @param mixed  $rule
+     * @param string $where Обозначение для сообщения: custom_rules[0]
+     * @return string[]
+     */
+    protected function ruleProblems($rule, $where)
+    {
+        $problems = [];
+
+        if (!is_array($rule)) {
+            return [$where . ': правило не массив — пропущено'];
+        }
+
+        if (!isset($rule['name']) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,22}$/', (string) $rule['name'])) {
+            $problems[] = $where . ': имя отсутствует, не латиница или длиннее 23 символов — пропущено';
+        }
+
+        if (!isset($rule['when']) || !is_array($rule['when']) || $rule['when'] === []) {
+            $problems[] = $where . ': нет непустого блока when — пропущено';
+
+            return $problems;
+        }
+
+        foreach ($rule['when'] as $condition => $expected) {
+            if (!in_array($condition, self::$conditions, true)) {
+                $problems[] = $where . ': неизвестное условие \'' . $condition
+                    . '\' — правило пропущено';
+                continue;
+            }
+
+            // Страны: опечатка в имени пресета дала бы пустой список, и условие
+            // молча не сработало бы (или сработало бы всегда, если бы не
+            // защита в conditionMatches).
+            if ($condition === 'country_in' || $condition === 'country_not_in') {
+                if (GeoblockGuard::resolveCountries($expected) === []) {
+                    $problems[] = $where . ': ' . $condition . ' — пустой список стран. '
+                        . 'Проверьте значение ' . json_encode($expected, JSON_UNESCAPED_UNICODE)
+                        . '; известные пресеты: ' . implode(', ', array_keys(GeoblockGuard::PRESETS));
+                }
             }
         }
 
