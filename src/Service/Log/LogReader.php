@@ -144,9 +144,48 @@ class LogReader
      * @param string $format php|nginx|auto
      * @return LogEntry[]
      */
+    /**
+     * Разрешает алиасы Yii в пути к файлу.
+     *
+     * '@runtime/logs/app.log' -> '/path/to/runtime/logs/app.log'.
+     * Путь без алиаса возвращается как есть. Если алиас не определён,
+     * Yii бросает InvalidArgumentException — перехватываем и возвращаем
+     * исходную строку, чтобы сообщение об ошибке показывало то, что ввёл
+     * пользователь, а не «неизвестный алиас».
+     *
+     * @param string $file
+     * @return string
+     */
+    protected static function resolvePath($file)
+    {
+        $file = (string) $file;
+
+        if ($file === '' || strpos($file, '@') === false) {
+            return $file;
+        }
+
+        // Yii доступен не всегда (сервис тестируется отдельно от приложения),
+        // поэтому проверяем и наличие класса, и то, что алиас существует.
+        if (!class_exists('Yii', false)) {
+            return $file;
+        }
+
+        try {
+            return \Yii::getAlias($file);
+        } catch (\Exception $e) {
+            return $file;
+        }
+    }
+
     protected function readFile($file, $format)
     {
         $entries = [];
+
+        // Алиасы Yii (@runtime, @frontend, свои) разрешаем здесь: is_file()
+        // работает с сырой строкой, и '@runtime/logs/app.log' для неё не
+        // путь, а набор символов. Без этого любая документированная команда
+        // вида webguard/log @runtime/logs/app.log падала с «файл недоступен».
+        $file = self::resolvePath($file);
 
         if (!is_file($file) || !is_readable($file)) {
             throw new \RuntimeException('Файл недоступен для чтения: ' . $file);
