@@ -206,6 +206,84 @@ class Logger extends Component
     }
 
     /**
+     * Очищает содержимое файлов журналов.
+     *
+     * Файл НЕ удаляется: nginx и Yii держат его открытым, а после удаления
+     * запись продолжилась бы в новый inode — старый остался бы висеть
+     * занятым до перезапуска процессов. Поэтому содержимое обнуляется
+     * (ftruncate), а сам файл остаётся на месте.
+     *
+     * Несуществующие и недоступные для записи пути пропускаются: команда
+     * обслуживания не должна падать из-за одного лишнего пути в конфиге.
+     *
+     * @param string[] $files Пути (алиасы Yii разрешаются в контроллере)
+     * @return array<int, array<string, mixed>> Отчёт по каждому пути
+     */
+    public function purgeFiles(array $files)
+    {
+        $result = [];
+
+        foreach ($files as $file) {
+            $file = (string) $file;
+
+            if ($file === '') {
+                continue;
+            }
+
+            // Алиасы разрешаем здесь же: список приходит из конфига, где
+            // удобнее писать '@frontend/runtime/logs/...'.
+            if (strpos($file, '@') === 0 && class_exists('Yii', false)) {
+                try {
+                    $file = \Yii::getAlias($file);
+                } catch (\Exception $e) {
+                    // Неизвестный алиас — оставляем строку как есть,
+                    // ниже она попадёт в отчёт как ненайденная.
+                }
+            }
+
+            if (!is_file($file)) {
+                $result[] = ['path' => $file, 'before' => 0, 'after' => 0, 'status' => 'нет файла'];
+
+                continue;
+            }
+
+            if (!is_writable($file)) {
+                $result[] = ['path' => $file, 'before' => (int) filesize($file), 'after' => 0, 'status' => 'нет прав на запись'];
+
+                continue;
+            }
+
+            $before = (int) filesize($file);
+
+            $handle = @fopen($file, 'r+');
+
+            if ($handle === false) {
+                $result[] = ['path' => $file, 'before' => $before, 'after' => 0, 'status' => 'не удалось открыть'];
+
+                continue;
+            }
+
+            $ok = ftruncate($handle, 0);
+
+            if ($ok) {
+                // Сбрасываем буферы, иначе размер на диске обновится позже.
+                fflush($handle);
+            }
+
+            fclose($handle);
+
+            $result[] = [
+                'path' => $file,
+                'before' => $before,
+                'after' => (int) filesize($file),
+                'status' => $ok ? 'очищен' : 'ошибка очистки',
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
      * Является ли запрос запросом к статическому файлу.
      *
      * @return bool

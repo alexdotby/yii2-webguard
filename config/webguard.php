@@ -349,6 +349,23 @@ return [
     'logger_log_info' => 0,
     'logger_skip_static' => 1,
     'logger_static_ext' => 'css,js,map,jpg,jpeg,png,gif,webp,svg,ico,woff,woff2,ttf,eot,mp4,webm,avi,mov,mp3,wav,pdf,txt,xml,zip,rar,7z',
+    /**
+     * Файлы журналов, которые чистит webguard/clean --all-logs.
+     *
+     * Пути к файлам пакету не известны: PHP-лог пишет yii\log\FileTarget
+     * приложения, nginx-лог создаёт сам nginx. Поэтому список задаётся здесь,
+     * и в него нужно вписать то, что реально настроено у вас.
+     *
+     * Команда ОЧИЩАЕТ СОДЕРЖИМОЕ (файл остаётся на месте) и печатает объём
+     * до и после. Несуществующие пути пропускаются без ошибки.
+     *
+     * Пример:
+     *   'logger_files' => [
+     *       '@frontend/runtime/logs/webguard-php.log',
+     *       '@frontend/runtime/logs/webguard-nginx.log',
+     *   ],
+     */
+    'logger_files' => [],
 
     // -----------------------------------------------------------------
     //  Синхронизация с nginx

@@ -525,6 +525,9 @@ php yii webguard/clean                       # журнал + кэши
 php yii webguard/clean --logs-only           # только журнал
 php yii webguard/clean --cache-only          # только кэши (настройки + боты)
 php yii webguard/clean/flush-bot-cache       # только кэш проверок ботов
+
+php yii webguard/clean --all-logs            # ВСЁ: БД целиком, файлы, кэши
+php yii webguard/clean --all-logs --files-only   # только файлы журналов
 ```
 
 ⚠️ `flush-bot-cache` — это **действие** `CleanController`, поэтому маршрут
@@ -533,6 +536,44 @@ php yii webguard/clean/flush-bot-cache       # только кэш провер�
 
 ⚠️ `flush-bot-cache` **не** сбрасывает кэш настроек. Если правили `params`
 и значение не применилось — нужен `webguard/clean --cache-only`.
+
+#### Полная очистка: `--all-logs`
+
+Обычный запуск чистит БД по `logger_db_ttl` (записи старше N дней).
+`--all-logs` стирает журнал **целиком**, без оглядки на TTL, плюс обнуляет
+файлы журналов:
+
+```bash
+php yii webguard/clean --all-logs
+```
+
+```
+Журнал в БД: удалено 1520 из 1520 записей.
+  /var/www/…/frontend/runtime/logs/webguard-php.log      очищен (2.4 МБ)
+  /var/www/…/frontend/runtime/logs/webguard-nginx.log    очищен (180.1 КБ)
+Кэши настроек и ботов сброшены.
+```
+
+Какие файлы чистить — задаётся настройкой `logger_files` в
+`params['webguard']`:
+
+```php
+'logger_files' => [
+    '@frontend/runtime/logs/webguard-php.log',
+    '@frontend/runtime/logs/webguard-nginx.log',
+],
+```
+
+⚠️ **Файлы не удаляются, а обнуляются.** nginx и Yii держат файл открытым;
+после удаления запись пошла бы в новый inode, а старый остался бы висеть
+занятым до перезапуска процессов. Поэтому содержимое стирается, файл
+остаётся на месте — права и владелец сохраняются.
+
+⚠️ Несуществующие пути и файлы без прав на запись **пропускаются** с
+пометкой, команда не падает.
+
+⚠️ `--all-logs` чистит журнал **необратимо**. Для регулярного обслуживания
+достаточно обычного `webguard/clean` в cron — он удаляет только старое.
 
 ### 5.1. Разбор журналов: `webguard/log`
 

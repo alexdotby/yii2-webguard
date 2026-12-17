@@ -13,11 +13,15 @@
  *   yii webguard/clean --cache-only
  *   yii webguard/clean/flush-bot-cache          # только кэш проверок ботов
  *
+ *   yii webguard/clean --all-logs               # ВСЁ: БД целиком, файлы, кэши
+ *   yii webguard/clean --all-logs --files-only  # только файлы журналов
+ *
  * @package alexdotby\webguard\Console
  */
 
 namespace alexdotby\webguard\Console;
 
+use alexdotby\webguard\Model\WebguardLog;
 use alexdotby\webguard\Service\BotCache;
 use alexdotby\webguard\Service\Logger;
 use alexdotby\webguard\Service\Settings;
@@ -36,13 +40,28 @@ class CleanController extends Controller
     public $cacheOnly = false;
 
     /**
+     * @var bool Полная очистка: вся таблица журнала (без TTL), файлы журналов
+     *           из настройки logger_files и кэши.
+     *
+     * Обычный запуск чистит БД по logger_db_ttl (записи старше N дней).
+     * Этот флаг стирает журнал ЦЕЛИКОМ — для сброса перед отладкой или
+     * после инцидента.
+     */
+    public $allLogs = false;
+
+    /** @var bool Чистить только файлы журналов (работает вместе с --all-logs) */
+    public $filesOnly = false;
+
+    /**
      * {@inheritdoc}
      * @param string $actionID
      * @return string[]
      */
     public function options($actionID)
     {
-        return array_merge(parent::options($actionID), ['logsOnly', 'cacheOnly']);
+        return array_merge(parent::options($actionID), [
+            'logsOnly', 'cacheOnly', 'allLogs', 'filesOnly',
+        ]);
     }
 
     /**
@@ -54,6 +73,7 @@ class CleanController extends Controller
         return array_merge(parent::optionAliases(), [
             'l' => 'logsOnly',
             'c' => 'cacheOnly',
+            'a' => 'allLogs',
         ]);
     }
 
@@ -64,6 +84,10 @@ class CleanController extends Controller
      */
     public function actionIndex()
     {
+        if ($this->allLogs) {
+            return $this->actionAllLogs();
+        }
+
         if (!$this->cacheOnly) {
             $logger = Yii::$container->get(Logger::class);
             $logger->dbTtl = Yii::$container->get(Settings::class)->int('logger_db_ttl', 30);
@@ -77,6 +101,94 @@ class CleanController extends Controller
         }
 
         return ExitCode::OK;
+    }
+
+    /**
+     * Полная очистка: вся таблица журнала, файлы журналов, кэши.
+     *
+     * Отличие от обычного запуска в том, что таблица чистится ЦЕЛИКОМ,
+     * без оглядки на logger_db_ttl. Поэтому запускать осознанно.
+     *
+     * @return int
+     */
+    protected function actionAllLogs()
+    {
+        $settings = Yii::$container->get(Settings::class);
+
+        if (!$this->filesOnly) {
+            $total = (int) WebguardLog::find()->count();
+            $removed = (int) WebguardLog::deleteAll();
+
+            $this->stdout(
+                "Журнал в БД: удалено {$removed} из {$total} записей.\n",
+                Console::FG_GREEN
+            );
+        }
+
+        if (!$this->logsOnly && !$this->filesOnly) {
+            $this->purgeLogFiles($settings);
+            $this->flushCaches();
+        } elseif ($this->filesOnly) {
+            $this->purgeLogFiles($settings);
+        }
+
+        return ExitCode::OK;
+    }
+
+    /**
+     * Обнуляет файлы журналов из настройки logger_files.
+     *
+     * @param Settings $settings
+     * @return void
+     */
+    protected function purgeLogFiles(Settings $settings)
+    {
+        $files = $settings->array('logger_files', []);
+
+        if ($files === []) {
+            $this->stdout(
+                "Файлы журналов не заданы: настройте logger_files в params['webguard'].\n",
+                Console::FG_YELLOW
+            );
+
+            return;
+        }
+
+        $logger = Yii::$container->get(Logger::class);
+        $rows   = $logger->purgeFiles($files);
+
+        foreach ($rows as $row) {
+            $note = $row['status'];
+
+            if ($note === 'очищен' && $row['before'] > 0) {
+                $note .= ' (' . self::humanSize($row['before']) . ')';
+            }
+
+            $this->stdout(sprintf(
+                "  %-52s %s\n",
+                $row['path'],
+                $note
+            ), $note === 'очищен' ? Console::FG_GREEN : Console::FG_YELLOW);
+        }
+    }
+
+    /**
+     * Размер в человекочитаемом виде.
+     *
+     * @param int $bytes
+     * @return string
+     */
+    protected static function humanSize($bytes)
+    {
+        if ($bytes >= 1048576) {
+            return round($bytes / 1048576, 1) . ' МБ';
+        }
+
+        if ($bytes >= 1024) {
+            return round($bytes / 1024, 1) . ' КБ';
+        }
+
+        return $bytes . ' Б';
     }
 
     /**
