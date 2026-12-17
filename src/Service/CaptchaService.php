@@ -169,7 +169,7 @@ class CaptchaService extends Component
         $inv     = $invisible ? 'true' : 'false';
 
         return '<script src="' . self::SCRIPT_URL . '?render=onload&onload=' . $callbackName . '" defer></script>' . "\n"
-            . '<p>' . Yii::t(self::MESSAGE_CATEGORY, 'Или подтвердите, что вы не робот:') . '</p>' . "\n"
+            . '<p>' . Yii::t(self::MESSAGE_CATEGORY, 'Пройдите проверку, чтобы продолжить:') . '</p>' . "\n"
             . '<div id="' . self::CONTAINER_ID . '"></div>' . "\n"
             . '<script>' . "\n"
             . 'function ' . $callbackName . '() {' . "\n"

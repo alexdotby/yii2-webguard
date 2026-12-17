@@ -7,6 +7,6 @@
  */
 
 return [
-    'Или подтвердите, что вы не робот:' => 'Or confirm that you are not a robot:',
+    'Пройдите проверку, чтобы продолжить:' => 'Complete the check to continue:',
     'Доступ ограничен.' => 'Access restricted.',
 ];
