@@ -48,7 +48,8 @@ composer require alexdotby/yii2-webguard:^1.0
 }
 ```
 
-Миграции (создают `webguard_log` и `webguard_setting`):
+Миграции (создают `webguard_log`; таблица `webguard_setting` — историческая,
+ядро её больше не читает):
 
 ```bash
 php yii migrate --migrationPath=@vendor/alexdotby/yii2-webguard/src/migrations
@@ -896,6 +897,7 @@ php yii webguard/doctor
 | Файл | Содержание |
 |---|---|
 | [docs/LOG-ANALYSIS.md](docs/LOG-ANALYSIS.md) | команда `webguard/log`: разбор журналов, аномалии, подбор `knownBots` |
+| [docs/OVERVIEW.md](docs/OVERVIEW.md) | краткое описание компонента: схема проверок, логи, конфиг, экстренное отключение |
 | [docs/CUSTOM-RULES.md](docs/CUSTOM-RULES.md) | кастомные правила блокировки: условия, коллбеки, отлов подделки реферера |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | типовые ошибки: `Unknown command`, «Синхронизация выключена», настройки не применяются |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | структура, контракт guard'а, i18n, совместимость с PHP 7.1, тесты, отличия от Joomla |

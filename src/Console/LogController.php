@@ -898,9 +898,10 @@ class LogController extends Controller
         );
 
         $this->stdout(
-            "\n  Напоминание: config/webguard.php — только значение по умолчанию.\n"
-            . "  Действующий список хранится в БД (webguard_setting.botdetect_known_bots)\n"
-            . "  и правится в админке, иначе изменения не подхватятся.\n",
+            "\n  Напоминание: config/webguard.php пакета — только значение по умолчанию.\n"
+            . "  Действующий список задаётся в params['webguard'] → botdetect_known_bots\n"
+            . "  (params-local.php приложения). После правки сбросьте кэш:\n"
+            . "    php yii webguard/clean --cache-only\n",
             Console::FG_GREY
         );
     }
