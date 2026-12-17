@@ -115,7 +115,7 @@ class CustomRuleGuard extends BaseGuard
 
         foreach ($this->callbacks() as $name => $callback) {
             if (call_user_func($callback, $props) === true) {
-                $this->blockOrCaptcha('CUSTOM_' . strtoupper($name), $this->logData($props));
+                $this->blockOrCaptcha('CUSTOM_' . strtoupper($name), $this->logData($props, $name));
 
                 return false;
             }
@@ -138,20 +138,20 @@ class CustomRuleGuard extends BaseGuard
                 $this->logger->event(
                     'CUSTOM_' . strtoupper($rule['name']),
                     'Custom rule matched (log only): ' . $this->describe($rule, $prop),
-                    $this->logData($props)
+                    $this->logData($props, $rule['name'])
                 );
 
                 continue;
             }
 
-            $this->blockOrCaptcha($this->eventCode($event), $this->logData($props));
+            $this->blockOrCaptcha($this->eventCode($event), $this->logData($props, $rule['name']));
 
             return false;
         }
 
         // Режим 'always': пишем дамп даже когда ни одно правило не совпало.
         // Отдельным событием, чтобы не путать со срабатыванием.
-        if ($this->logMode() === 'always') {
+        if ($this->logEnabledFor('') && strtolower(trim((string) $this->settings->get('custom_rules_log_props', ''))) === 'always') {
             $this->logger->event(
                 'CUSTOM_NO_MATCH',
                 'Custom rules did not match',
@@ -163,21 +163,61 @@ class CustomRuleGuard extends BaseGuard
     }
 
     /**
-     * Режим записи свойств: matched|always|0.
+     * Нужно ли писать свойства запроса для конкретного правила.
      *
-     * @return string
+     * Значение custom_rules_log_props понимает такие формы:
+     *
+     *   1 / true / 'matched'   — при срабатывании ЛЮБОГО правила;
+     *   'always'               — всегда, даже если ни одно не совпало;
+     *   0 / '' / false         — никогда;
+     *   ['rule_a', 'rule_b']   — только при срабатывании этих правил;
+     *   'rule_a,rule_b'        — то же строкой через запятую (или пробел).
+     *
+     * Список удобен тем, что дамп пишется точечно: одно правило под
+     * разбор, остальные не засоряют журнал.
+     *
+     * ⚠️ Одиночное имя правила БЕЗ запятой не поддерживается намеренно:
+     * его нельзя отличить от флага '1', и опечатка в имени молча
+     * выключила бы запись. Для одного правила используйте список из
+     * одного элемента: ['ref_fake'].
+     *
+     * @param string $ruleName Имя сработавшего правила ('' — ни одно не совпало)
+     * @return bool
      */
-    protected function logMode()
+    protected function logEnabledFor($ruleName)
     {
         $mode = $this->settings->get('custom_rules_log_props', 'matched');
 
         if (is_bool($mode)) {
-            return $mode ? 'matched' : '';
+            return $mode;
+        }
+
+        // Список имён: массив либо строка с разделителем.
+        if (is_array($mode)) {
+            $names = $mode;
+        } elseif (is_string($mode) && (strpos($mode, ',') !== false || strpos($mode, ' ') !== false)) {
+            $names = preg_split('/[\s,]+/', trim($mode), -1, PREG_SPLIT_NO_EMPTY);
+        } else {
+            $names = null;
+        }
+
+        if ($names !== null) {
+            return $ruleName !== '' && in_array($ruleName, array_map('strval', $names), true);
         }
 
         $mode = strtolower(trim((string) $mode));
 
-        return in_array($mode, ['matched', 'always'], true) ? $mode : '';
+        if ($mode === 'always') {
+            return true;
+        }
+
+        // 'matched', '1', 'true', 'yes', 'on' — включено для любого правила.
+        if (in_array($mode, ['matched', '1', 'true', 'yes', 'on'], true)) {
+            return $ruleName !== '';
+        }
+
+        // '0', '', 'false', 'no', 'off' и всё прочее — выключено.
+        return false;
     }
 
     /**
@@ -190,11 +230,12 @@ class CustomRuleGuard extends BaseGuard
      * вдвое больше.
      *
      * @param array<string, mixed> $props
+     * @param string               $ruleName Имя сработавшего правила
      * @return array<string, mixed>
      */
-    protected function logData(array $props)
+    protected function logData(array $props, $ruleName = '')
     {
-        if ($this->logMode() === '') {
+        if (!$this->logEnabledFor($ruleName)) {
             return [];
         }
 
