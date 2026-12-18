@@ -24,6 +24,24 @@ php yii webguard/log @runtime/logs/app.log \
 php yii webguard/log --db --from="2026-12-15 00:00:00"
 ```
 
+Файлы можно перечислить в `params['webguard']` → `logger_files` — тогда
+пути не нужно повторять в командной строке:
+
+```php
+'logger_files' => [
+    '@frontend/runtime/logs/webguard-php.log',
+    '@frontend/runtime/logs/webguard-nginx.log',
+],
+```
+
+```bash
+php yii webguard/log --from-config   # только файлы из конфига
+php yii webguard/log                 # то же: конфиг, если пути не заданы
+```
+
+Формат каждого файла определяется автоматически — указывать тип не нужно.
+Несуществующие пути пропускаются с пометкой и не ломают команду.
+
 Если команда не найдена — см. раздел «Команда не найдена» в конце.
 
 Что вы увидите (нумерация разделов отчёта):
@@ -149,6 +167,7 @@ php yii webguard/log app.log --top=10
 |---|---|---|
 | `--nginx=PATH` | — | access-лог nginx (можно вместе с файлом и `--db`) |
 | `--db` | выкл | читать таблицу `webguard_log` |
+| `--from-config` | выкл | читать файлы из настройки `logger_files` |
 | `--event=`, `--ip=`, `--ua=` | — | фильтры по коду события, IP, User-Agent |
 | `--from=`, `--to=` | — | период (`Y-m-d H:i:s`) |
 | `--top=N` | 15 | сколько строк в топах |

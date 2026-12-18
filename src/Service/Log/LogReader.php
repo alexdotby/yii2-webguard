@@ -156,7 +156,7 @@ class LogReader
      * @param string $file
      * @return string
      */
-    protected static function resolvePath($file)
+    public static function resolvePath($file)
     {
         $file = (string) $file;
 

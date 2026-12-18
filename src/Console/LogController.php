@@ -5,6 +5,7 @@
  *
  * Примеры:
  *
+ *   yii webguard/log --from-config              # файлы из logger_files
  *   yii webguard/log @runtime/logs/app.log
  *   yii webguard/log @runtime/logs/app.log --nginx=/var/log/nginx/webguard.log
  *   yii webguard/log --db --from="2026-12-15 00:00:00" --top=10
@@ -12,8 +13,15 @@
  *   yii webguard/log @runtime/logs/app.log --suggest
  *
  * Источники (можно указывать несколько одновременно — записи объединяются):
+ *   <file>        файл PHP-лога Yii (позиционный аргумент);
  *   --nginx=PATH  access-лог nginx формата webguard_block;
- *   --db          таблица {{%webguard_log}}.
+ *   --db          таблица {{%webguard_log}};
+ *   logger_files  настройка в params['webguard'] — подставляется сама,
+ *                 когда пути не заданы, либо явно по --from-config.
+ *
+ * Формат файлов из logger_files определяется автоматически: PHP-лог и
+ * access-лог nginx различаются по первой содержательной строке, поэтому
+ * указывать тип в настройке не нужно.
  *
  * @package alexdotby\webguard\Console
  */
@@ -23,6 +31,8 @@ namespace alexdotby\webguard\Console;
 use alexdotby\webguard\Service\Log\LogAnalyzer;
 use alexdotby\webguard\Service\Log\LogEntry;
 use alexdotby\webguard\Service\Log\LogReader;
+use alexdotby\webguard\Service\Settings;
+use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
 use yii\helpers\Console;
@@ -43,6 +53,18 @@ class LogController extends Controller
      * @var bool Использовать таблицу {{%webguard_log}} как источник.
      */
     public $db = false;
+
+    /**
+     * @var bool Читать файлы из настройки logger_files.
+     *
+     * Подставляется автоматически, если не заданы ни файл, ни --nginx:
+     * пути к журналам уже перечислены в params['webguard'], и повторять
+     * их в командной строке не нужно.
+     *
+     * Явный флаг позволяет запросить «только конфиг» при заданном
+     * аргументе либо добавить переданные файлы к конфигу.
+     */
+    public $fromConfig = false;
 
     /**
      * @var string Фильтр по коду события (подстрока, без учёта регистра).
@@ -120,7 +142,7 @@ class LogController extends Controller
     public function options($actionID)
     {
         return array_merge(parent::options($actionID), [
-            'nginx', 'db', 'event', 'ip', 'ua', 'from', 'to', 'top',
+            'nginx', 'db', 'fromConfig', 'event', 'ip', 'ua', 'from', 'to', 'top',
             'show', 'limit', 'suggest', 'verbose', 'strict', 'mask',
             'maxLines', 'dbLimit',
         ]);
@@ -226,6 +248,13 @@ class LogController extends Controller
             $sources++;
         }
 
+        // Файлы из logger_files. Подставляются, когда пути не заданы вовсе
+        // (иначе команда без аргументов падала бы с «не указан источник»),
+        // либо по явному --from-config — тогда конфиг читается всегда.
+        if ($this->fromConfig || ($this->file === '' && $this->nginx === '')) {
+            $sources += $this->collectConfiguredFiles($reader, $entries);
+        }
+
         if ($this->db) {
             $entries = array_merge($entries, $reader->readDatabase([
                 'from' => $this->from,
@@ -250,6 +279,95 @@ class LogController extends Controller
 
         return $entries;
     }
+
+    /**
+     * Читает файлы, перечисленные в настройке logger_files.
+     *
+     * Формат каждого файла определяется автоматически (readFileAuto):
+     * PHP-лог Yii и access-лог nginx различаются по первой содержательной
+     * строке, поэтому указывать тип в настройке не нужно.
+     *
+     * Несуществующие файлы не считаются ошибкой: команда разбора журналов
+     * должна работать и когда один из журналов ещё не создан.
+     *
+     * @param LogReader    $reader
+     * @param LogEntry[]   $entries Пополняется найденными записями
+     * @return int Число ФАКТИЧЕСКИ прочитанных файлов
+     */
+    protected function collectConfiguredFiles(LogReader $reader, array &$entries)
+    {
+        $files = $this->configuredFiles();
+
+        if ($files === []) {
+            // Конфиг пуст, а других источников нет — подскажем, что делать.
+            if (!$this->fromConfig && $this->file === '' && $this->nginx === '') {
+                $this->stdout(
+                    "В настройке logger_files нет файлов, а других источников не задано.\n"
+                    . "Перечислите пути в params['webguard'] → logger_files либо укажите файл.\n",
+                    Console::FG_YELLOW
+                );
+            }
+
+            return 0;
+        }
+
+        $read = 0;
+
+        foreach ($files as $file) {
+            // Алиасы Yii разрешает LogReader; здесь проверяем только
+            // существование, чтобы не считать отсутствующий файл источником.
+            $path = LogReader::resolvePath($file);
+
+            if (!is_file($path)) {
+                $this->stdout(
+                    'Пропущен файл из logger_files (не найден): ' . $file . "\n",
+                    Console::FG_GREY
+                );
+
+                continue;
+            }
+
+            $entries = array_merge($entries, $reader->readFileAuto($file));
+            $read++;
+        }
+
+        return $read;
+    }
+
+    /**
+     * Файлы из настройки logger_files.
+     *
+     * Значение может быть массивом или строкой с переводами строк —
+     * в конфиге удобно и так, и так.
+     *
+     * @return string[]
+     */
+    protected function configuredFiles()
+    {
+        $settings = Yii::$container->get(Settings::class);
+        $value = $settings->get('logger_files', []);
+
+        if (is_string($value)) {
+            $value = preg_split('/\r\n|\r|\n/', $value, -1, PREG_SPLIT_NO_EMPTY);
+        }
+
+        if (!is_array($value)) {
+            return [];
+        }
+
+        $files = [];
+
+        foreach ($value as $file) {
+            $file = trim((string) $file);
+
+            if ($file !== '') {
+                $files[] = $file;
+            }
+        }
+
+        return $files;
+    }
+
 
     /**
      * @var array<string, mixed>
@@ -354,7 +472,8 @@ class LogController extends Controller
         $this->stdout("\nУкажите источник данных:\n", Console::FG_YELLOW);
         $this->stdout("  yii webguard/log @runtime/logs/app.log\n");
         $this->stdout("  yii webguard/log @runtime/logs/app.log --nginx=/var/log/nginx/webguard.log\n");
-        $this->stdout("  yii webguard/log --db --from=\"-1 day\"\n\n");
+        $this->stdout("  yii webguard/log --db --from=\"-1 day\"\n");
+        $this->stdout("  yii webguard/log --from-config          # файлы из logger_files\n\n");
     }
 
     // -----------------------------------------------------------------

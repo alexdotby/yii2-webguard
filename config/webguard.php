@@ -442,7 +442,12 @@ return [
     'logger_skip_static' => 1,
     'logger_static_ext' => 'css,js,map,jpg,jpeg,png,gif,webp,svg,ico,woff,woff2,ttf,eot,mp4,webm,avi,mov,mp3,wav,pdf,txt,xml,zip,rar,7z',
     /**
-     * Файлы журналов, которые чистит webguard/clean --all-logs.
+     * Файлы журналов WebGuard: их чистит webguard/clean --all-logs,
+     * а webguard/log читает их по флагу --from-config (или автоматически,
+     * когда пути в командной строке не заданы).
+     *
+     * Формат определяется сам: PHP-лог Yii и access-лог nginx различаются
+     * по первой содержательной строке, указывать тип не нужно.
      *
      * Пути к файлам пакету не известны: PHP-лог пишет yii\log\FileTarget
      * приложения, nginx-лог создаёт сам nginx. Поэтому список задаётся здесь,

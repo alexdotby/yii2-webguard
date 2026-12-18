@@ -581,6 +581,26 @@ php yii webguard/clean --all-logs
 стучится, каких ботов нет в `knownBots`, кому и почему выдан белый список.
 Разбор **только читает** — ни файлы, ни БД не меняются.
 
+Файлы журналов можно перечислить в `params['webguard']` — тогда пути не
+нужно повторять в командной строке:
+
+```php
+'logger_files' => [
+    '@frontend/runtime/logs/webguard-php.log',
+    '@frontend/runtime/logs/webguard-nginx.log',
+],
+```
+
+```bash
+php yii webguard/log --from-config           # только файлы из конфига
+php yii webguard/log                         # то же: конфиг, если пути не заданы
+php yii webguard/log @runtime/logs/app.log   # явный путь перекрывает конфиг
+```
+
+Формат каждого файла определяется автоматически: PHP-лог Yii и access-лог
+nginx различаются по первой содержательной строке, поэтому указывать тип
+в `logger_files` не нужно. Несуществующие файлы пропускаются с пометкой.
+
 ```bash
 php yii webguard/log @runtime/logs/app.log
 php yii webguard/log @runtime/logs/app.log --nginx=/var/log/nginx/webguard-block.log --verbose
